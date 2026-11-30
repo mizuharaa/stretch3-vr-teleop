@@ -45,6 +45,13 @@ def test_read_trials_rejects_a_bad_line(tmp_path):
         read_trials([log])
 
 
+def test_read_trials_expands_a_glob_pattern(tmp_path):
+    # PowerShell passes data/eval/*.jsonl through unexpanded.
+    write_log(tmp_path / "a.jsonl", runs("act", "fetch", "sim", 1, 2))
+    write_log(tmp_path / "b.jsonl", runs("act", "fetch", "real", 1, 3))
+    assert len(read_trials([str(tmp_path / "*.jsonl")])) == 5
+
+
 def test_summarize_prints_counts_and_interval(tmp_path, capsys):
     log = write_log(tmp_path / "t.jsonl", runs("act", "fetch", "sim", 3, 4) + runs("act", "fetch", "real", 1, 2))
     main(["summarize", str(log)])

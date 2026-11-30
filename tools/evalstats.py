@@ -8,6 +8,7 @@ A trial log is JSONL, one trial per line (the sim room writes them; real-robot t
 """
 
 import argparse
+import glob
 import json
 import math
 from collections import Counter
@@ -32,6 +33,8 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
 
 def read_trials(paths) -> list[dict]:
     trials = []
+    # PowerShell does not expand wildcards, so do it here; a pattern with no match stays literal and errors below.
+    paths = [p for arg in paths for p in (sorted(glob.glob(str(arg))) or [arg])]
     for path in paths:
         for i, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
             if not line.strip():
