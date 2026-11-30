@@ -46,8 +46,8 @@ simulated physics time.
 
 ## What gets rejected before a dataset is written
 
-`load` raises a message naming the episode when: fewer than 2 rows; `t` not finite or not
-strictly increasing; `state` or `action` not `(N, len(names))`; NaN or inf in state or action;
+`load` raises a message naming the episode when: `t` not one-dimensional; fewer than 2 rows; `t`
+not finite or not strictly increasing; `state` or `action` not `(N, len(names))`; NaN or inf in state or action;
 a video whose decoded frame count differs from the row count (frames are counted by decoding,
 not from container metadata). `check_same` rejects episodes whose names, cameras or frame shapes
 differ from the first one.

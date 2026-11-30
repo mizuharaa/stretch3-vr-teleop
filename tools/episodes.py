@@ -40,6 +40,8 @@ def load(ep_dir: Path) -> dict:
         return ValueError(f"{ep_dir.name}: {msg}")
 
     n = len(t)
+    if t.shape != (n,):
+        raise bad(f"t shape {t.shape} != ({n},)")
     if n < 2:
         raise bad(f"need at least 2 rows, got {n}")
     if not np.all(np.isfinite(t)):

@@ -44,6 +44,13 @@ def test_load_rejects_bad_timestamps(tmp_path, t, match):
         load(make_ep(tmp_path, t))
 
 
+def test_load_rejects_column_shaped_t(tmp_path):
+    ep = make_ep(tmp_path, [0.0, 0.1, 0.2])
+    resave(ep, t=np.array([[0.2], [0.1], [0.0]]))  # np.diff of an (N, 1) array is empty, so order went unchecked
+    with pytest.raises(ValueError, match="t shape"):
+        load(ep)
+
+
 def test_load_rejects_wrong_shapes(tmp_path):
     ep = make_ep(tmp_path, [0.0, 0.1, 0.2])
     resave(ep, state=np.zeros((3, 4), np.float32))
