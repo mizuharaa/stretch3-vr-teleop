@@ -119,8 +119,8 @@ uv run python -m teleop.run --room deliver --record
 ```
 
 `SimRobot(model=...)` hands the compiled room to `StretchMujocoSimulator`, which pickles it into
-its physics process. That simulator starts from `qpos0` with all ctrl at zero (the lift drops to
-0), as it does in its default scene. The task instruction is printed at start; storing it with
+its physics process. That simulator calls `home()` at start, so the robot starts at the task's
+parking spot in the home pose (fetch: start pose [-0.22, 0, 0], lift read 0.586). The task instruction is printed at start; storing it with
 the episode is not wired into `teleop/record.py` yet.
 
 ## What changed
@@ -157,10 +157,13 @@ uv run python -m tools.score --task fetch --controller idle --trials 5 --seed 0 
   seconds per wall second. Building a model took 1.7 to 2.3 s. Other lanes were using the laptop.
 - Earlier the same day (from the work order): 1000 in-process steps took 5.28 s with sensors on
   and 0.18 s with sensors off.
-- `SimRobot(headless=True, model=room.build("fetch"))` in the child-process simulator: **not run**.
-  The shared heavy-run lock was held by another lane for the whole wait (two windows of 30 s
-  retries; the last holder held it from 15:37 to at least 16:00). Until it runs, `--room` is
-  unverified.
+- `SimRobot(headless=True, model=room.build("fetch"))` in the child-process simulator (a scratch
+  probe, not committed): the model pickled across and loaded; the simulator logged start pose
+  [-0.22, 0, 0]; the first status read (sim t 1.76 s) had base (-0.224, 0.004, 0.004 rad) and lift
+  0.586, arm 0.100, gripper -0.064. Then 60 `Command()` sends at about 30 Hz advanced sim time to
+  2.63 s, and `stop()` ended the process cleanly ("simulated runtime= 2.6s"). Wall time 26.7 s
+  including an 8.0 s model build. The interactive `teleop.run --room` loop (keyboard or Quest input) was not
+  run.
 
 ## Questions an interviewer could ask
 
