@@ -21,7 +21,7 @@ RATE_HZ = 30
 TRIGGER_MOVED = 0.05  # after engaging, the trigger must move this much before it drives the gripper
 
 
-def make_robot(kind: str, headless: bool, cameras: bool = False):
+def make_robot(kind: str, headless: bool, cameras: bool = False, model=None):
     """Sim or real backend; both offer positions(), send(Command), images() and stop()."""
     if kind == "real":
         from teleop.robot import RealRobot
@@ -29,7 +29,7 @@ def make_robot(kind: str, headless: bool, cameras: bool = False):
         return RealRobot(cameras=cameras)
     from teleop.sim import SimRobot
 
-    return SimRobot(headless=headless, cameras=cameras)
+    return SimRobot(headless=headless, cameras=cameras, model=model)
 
 
 def main() -> None:
@@ -38,7 +38,10 @@ def main() -> None:
     ap.add_argument("--robot", choices=["sim", "real"], default="sim")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--record", metavar="DIR", nargs="?", const="episodes", help="enable X/Y demo recording")
+    ap.add_argument("--room", choices=["fetch", "deliver", "floor"], help="sim only: the hospital room (teleop/room.py)")
     args = ap.parse_args()
+    if args.room and args.robot == "real":
+        ap.error("--room is a sim scene; it needs --robot sim")
 
     if args.input == "quest":
         from teleop.quest import Quest
@@ -50,7 +53,13 @@ def main() -> None:
         src = keyboard.Keyboard()
         print(keyboard.__doc__)
 
-    robot = make_robot(args.robot, args.headless, cameras=bool(args.record))
+    model = None
+    if args.room:
+        from teleop.room import TASKS, build
+
+        model = build(args.room)
+        print(f"room task {args.room}: {TASKS[args.room].instruction}")
+    robot = make_robot(args.robot, args.headless, cameras=bool(args.record), model=model)
     rec = Recorder(args.record, RATE_HZ) if args.record else None
     paused, mode, wrist_mode, on = True, "joystick", False, False
     taps: dict[str, float] = {}
