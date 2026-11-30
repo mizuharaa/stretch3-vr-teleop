@@ -69,6 +69,12 @@ run, plot a few seconds of the raw log and check that each lit frame shows up as
 dark gaps sit well below the pulses. A sample rate too slow for the pulses, or a bright background,
 breaks the edge detection.
 
+Read the dark-gap level and the lit-pulse level off that plot and pass about half their difference
+as `--photo-min-swing` (raw photodiode units). The edge thresholds come from the signal's own min
+and max, so a photodiode that sees only noise (a dead video path) would otherwise produce edges and
+read as a short latency. With the knob, a photodiode swing at or below it gives no edges, and every
+flash is reported `unpaired`.
+
 ## Method B: 240 fps phone video
 
 No electronics. A phone films the source and the headset view in the same shot, and you read the
@@ -101,7 +107,7 @@ tool stops with the line number.
 ## Running the tools
 
 ```
-uv run python -m tools.latency photodiode data/log.csv --window-ms 1000
+uv run python -m tools.latency photodiode data/log.csv --photo-min-swing S --window-ms 1000
 uv run python -m tools.latency pairs data/pairs.csv --unit ms --fps 240
 uv run python -m tools.latency pairs data/pairs.csv --unit frames --fps 240
 ```

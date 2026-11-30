@@ -97,16 +97,26 @@ def test_bad_pair_rows_raise_with_line_number(tmp_path, bad):
         read_pairs(p, "ms", 240)
 
 
-def test_photodiode_cli_reads_the_log_and_reports(tmp_path, capsys):
-    t, led, photo = photo_log([200.0, 1700.0, 3200.0], [95.0] * 3)
+def run_cli(tmp_path, capsys, t, led, photo):
     rows = "".join(f"{int(a * 1000)},{b:.0f},{c:.1f}\n" for a, b, c in zip(t, led, photo))
-    main(["photodiode", str(write(tmp_path, "t_us,led,photo\n" + rows))])
-    out = capsys.readouterr().out
+    main(["photodiode", str(write(tmp_path, "t_us,led,photo\n" + rows)), "--photo-min-swing", "300"])
+    return capsys.readouterr().out
+
+
+def test_photodiode_cli_reads_the_log_and_reports(tmp_path, capsys):
+    out = run_cli(tmp_path, capsys, *photo_log([200.0, 1700.0, 3200.0], [95.0] * 3))
     assert "n 3" in out and "median 95.0 ms" in out and "unpaired 0  ambiguous 0" in out
     assert "1.000 ms" in out
+
+
+def test_flat_noisy_photodiode_gives_no_edges_so_every_flash_is_unpaired(tmp_path, capsys):
+    # dead video path: the photodiode sees only noise, which its own min/max would turn into edges
+    log = photo_log([200.0, 1700.0, 3200.0], [None] * 3, end_ms=5000.0, noise=1.0)
+    out = run_cli(tmp_path, capsys, *log)
+    assert "n 0" in out and "unpaired 3  ambiguous 0" in out
 
 
 def test_photodiode_log_with_bad_row_raises_with_line_number(tmp_path):
     p = write(tmp_path, "t_us,led,photo\n0,0,100\n1000,x,100\n")
     with pytest.raises(SystemExit, match="line 3"):
-        main(["photodiode", str(p)])
+        main(["photodiode", str(p), "--photo-min-swing", "300"])

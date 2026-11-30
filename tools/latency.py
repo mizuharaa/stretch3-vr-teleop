@@ -1,6 +1,6 @@
 """Glass-to-glass video latency from a photodiode log or from hand-read video pairs. Method: docs/latency.md.
 
-  uv run python -m tools.latency photodiode data/log.csv [--window-ms 1000]
+  uv run python -m tools.latency photodiode data/log.csv --photo-min-swing S [--window-ms 1000]
   uv run python -m tools.latency pairs data/pairs.csv --unit ms|frames [--fps 240]
 
 photodiode: CSV with header t_us,led,photo. led = LED drive level (LED at the robot camera lens),
@@ -18,14 +18,20 @@ import numpy as np
 ON, OFF = 0.6, 0.4  # hysteresis thresholds as a fraction of the way from the signal's min to its max
 
 
-def edges(t, x):
-    """Rising-edge times: the first sample at or above ON after the signal was last at or below OFF."""
+def edges(t, x, min_swing=0.0):
+    """Rising-edge times: the first sample at or above ON after the signal was last at or below OFF.
+
+    A signal whose max - min is not above min_swing has no edges: the thresholds come from its own
+    min and max, so without this a flat noisy signal (a dead video path) would turn noise into edges.
+    """
     x = np.asarray(x, float)
     lo, hi = x.min(), x.max()
+    if hi - lo <= min_swing:
+        return []
     on, off = lo + ON * (hi - lo), lo + OFF * (hi - lo)
     out, high = [], bool(x[0] >= on)  # a signal that starts high has no edge at t[0]
     for ti, xi in zip(t, x):
-        if not high and xi >= on and hi > lo:
+        if not high and xi >= on:
             out.append(float(ti))
             high = True
         elif high and xi <= off:
@@ -116,6 +122,9 @@ def main(argv=None):
     p = sub.add_parser("photodiode")
     p.add_argument("log")
     p.add_argument("--window-ms", type=float, default=1000.0)
+    p.add_argument("--photo-min-swing", type=float, required=True,
+                   help="photodiode units; about half of (lit pulse - dark gap) read off the raw log."
+                        " A smaller photodiode swing gives no edges, so every flash is unpaired.")
     q = sub.add_parser("pairs")
     q.add_argument("log")
     q.add_argument("--unit", choices=["ms", "frames"], required=True)
@@ -124,7 +133,8 @@ def main(argv=None):
     try:
         if args.cmd == "photodiode":
             t, led, photo = read_photodiode(args.log)
-            lat, unpaired, ambiguous = latencies(edges(t, led), edges(t, photo), args.window_ms)
+            photo_edges = edges(t, photo, args.photo_min_swing)
+            lat, unpaired, ambiguous = latencies(edges(t, led), photo_edges, args.window_ms)
             report(lat, {"unpaired": unpaired, "ambiguous": ambiguous},
                    f"{np.median(np.diff(t)):.3f} ms (one sample period)")
         else:
