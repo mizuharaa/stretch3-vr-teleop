@@ -1,0 +1,139 @@
+"""Glass-to-glass video latency from a photodiode log or from hand-read video pairs. Method: docs/latency.md.
+
+  uv run python -m tools.latency photodiode data/log.csv [--window-ms 1000]
+  uv run python -m tools.latency pairs data/pairs.csv --unit ms|frames [--fps 240]
+
+photodiode: CSV with header t_us,led,photo. led = LED drive level (LED at the robot camera lens),
+photo = photodiode level (photodiode on the headset lens). Each LED rising edge is matched to the
+next unused photodiode rising edge within the window; nothing is guessed (see latencies()).
+pairs: CSV with header source,headset, one event per row. A blank headset cell = the event never
+showed up in the headset (dropped).
+"""
+
+import argparse
+import csv
+
+import numpy as np
+
+ON, OFF = 0.6, 0.4  # hysteresis thresholds as a fraction of the way from the signal's min to its max
+
+
+def edges(t, x):
+    """Rising-edge times: the first sample at or above ON after the signal was last at or below OFF."""
+    x = np.asarray(x, float)
+    lo, hi = x.min(), x.max()
+    on, off = lo + ON * (hi - lo), lo + OFF * (hi - lo)
+    out, high = [], bool(x[0] >= on)  # a signal that starts high has no edge at t[0]
+    for ti, xi in zip(t, x):
+        if not high and xi >= on and hi > lo:
+            out.append(float(ti))
+            high = True
+        elif high and xi <= off:
+            high = False
+    return out
+
+
+def latencies(led, photo, window):
+    """Pair LED edges with photodiode edges (same units as window). Returns (latencies, unpaired, ambiguous).
+
+    LED edge i's candidate is the first photodiode edge later than it and not already used. No
+    candidate within window -> unpaired. Next LED edge before the candidate -> ambiguous (it could
+    belong to either flash), not paired. Each photodiode edge pairs at most once.
+    """
+    lat, unpaired, ambiguous, j = [], 0, 0, 0
+    for i, a in enumerate(led):
+        while j < len(photo) and photo[j] <= a:
+            j += 1  # earlier edges either already paired or belong to nothing we sent
+        if j == len(photo) or photo[j] - a > window:
+            unpaired += 1
+        elif i + 1 < len(led) and led[i + 1] < photo[j]:
+            ambiguous += 1
+        else:
+            lat.append(photo[j] - a)
+            j += 1
+    return lat, unpaired, ambiguous
+
+
+def rows(path, header):
+    """Yield (line number, cells) after checking the header; blank lines are skipped."""
+    with open(path, newline="") as f:
+        r = csv.reader(f)
+        if [c.strip() for c in next(r, [])] != header:
+            raise ValueError(f"line 1: header must be {','.join(header)}")
+        for row in r:
+            if not row:
+                continue
+            if len(row) != len(header):
+                raise ValueError(f"line {r.line_num}: expected {len(header)} columns, got {len(row)}")
+            yield r.line_num, [c.strip() for c in row]
+
+
+def number(cell, line):
+    try:
+        return float(cell)
+    except ValueError:
+        raise ValueError(f"line {line}: not a number: {cell!r}") from None
+
+
+def read_photodiode(path):
+    """Returns t (ms), led, photo as arrays."""
+    data = np.array([[number(c, n) for c in cells] for n, cells in rows(path, ["t_us", "led", "photo"])])
+    if len(data) < 2:
+        raise ValueError("need at least 2 samples")
+    return data[:, 0] / 1000.0, data[:, 1], data[:, 2]
+
+
+def read_pairs(path, unit, fps):
+    """Returns (latencies in ms, dropped). Negative latency raises with the line number."""
+    scale = 1000.0 / fps if unit == "frames" else 1.0
+    lat, dropped = [], 0
+    for n, (src, hs) in rows(path, ["source", "headset"]):
+        s = number(src, n)
+        if hs == "":
+            dropped += 1
+            continue
+        d = number(hs, n) - s
+        if d < 0:
+            raise ValueError(f"line {n}: headset reading {hs} is before source reading {src}")
+        lat.append(d * scale)
+    return lat, dropped
+
+
+def report(lat, counts, resolution):
+    if lat:
+        a = np.asarray(lat)
+        print(f"n {a.size}  median {np.median(a):.1f} ms  p95 {np.percentile(a, 95):.1f} ms"
+              f"  min {a.min():.1f}  max {a.max():.1f}")
+    else:
+        print("n 0  nothing paired")
+    print("  ".join(f"{k} {v}" for k, v in counts.items()))
+    print(f"resolution {resolution}")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("photodiode")
+    p.add_argument("log")
+    p.add_argument("--window-ms", type=float, default=1000.0)
+    q = sub.add_parser("pairs")
+    q.add_argument("log")
+    q.add_argument("--unit", choices=["ms", "frames"], required=True)
+    q.add_argument("--fps", type=float, default=240.0)
+    args = ap.parse_args(argv)
+    try:
+        if args.cmd == "photodiode":
+            t, led, photo = read_photodiode(args.log)
+            lat, unpaired, ambiguous = latencies(edges(t, led), edges(t, photo), args.window_ms)
+            report(lat, {"unpaired": unpaired, "ambiguous": ambiguous},
+                   f"{np.median(np.diff(t)):.3f} ms (one sample period)")
+        else:
+            lat, dropped = read_pairs(args.log, args.unit, args.fps)
+            report(lat, {"dropped": dropped},
+                   f"{1000.0 / args.fps:.3f} ms (one frame = 1000/{args.fps:g} ms)")
+    except ValueError as e:
+        raise SystemExit(f"{args.log}: {e}")
+
+
+if __name__ == "__main__":
+    main()
