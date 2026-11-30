@@ -2,7 +2,8 @@
 
   uv run python -m tools.check_dataset data/stretch3_demos [--fps 30] [--episodes episodes]
 
-Metadata only: it does not decode a single frame (the LeRobot probe in docs/dataset.md does that).
+The dataset side is metadata only: no dataset frame is decoded (the LeRobot probe in docs/dataset.md
+does that). With --episodes it does decode the source MP4s, through tools.episodes.load.
 Runs in the project venv: json, tools.episodes (numpy + cv2) and teleop.record for the joint names.
 """
 
