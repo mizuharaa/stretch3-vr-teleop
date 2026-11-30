@@ -36,12 +36,19 @@ uv run --no-project --python 3.10 --with "lerobot[async]==0.4.4" \
     python -m tools.policy_client --robot fake --server localhost:8080 --checkpoint none --policy-device cpu
 
 # client on the MuJoCo sim, headless (the stretch_mujoco revision pinned in uv.lock)
-uv run --no-project --python 3.10 --with "lerobot[async]==0.4.4" \
+uv run --no-project --python 3.10 --with "lerobot[async]==0.4.4" --with "opencv-python==4.12.0.88" \
     --with "hello-robot-stretch-mujoco @ git+https://github.com/hello-robot/stretch_mujoco@c78d6a1cd79bb5ead1b679610299563c1a91124a" \
     python -m tools.policy_client --robot sim --server localhost:8080 --checkpoint none --policy-device cpu
 ```
 
 Ctrl-C stops either process. The fake server ignores `--checkpoint`; the client still requires one.
+
+The sim command pins `opencv-python`. stretch_mujoco asks for it unpinned (the resolver picks 5.x) while
+lerobot brings `opencv-python-headless` 4.12.0.88, and both wheels install into the same `cv2/` folder
+(35 files shared). Which wheel's files win depends on install order: in a reviewer's fresh resolution,
+`import stretch_mujoco` failed with `AttributeError: partially initialized module 'cv2' has no attribute
+'gapi_wip_gst_GStreamerPipeline'`; in the envs built for these notes it happened to import. Pinning the
+GUI wheel to the headless one's version makes the two agree whatever the order.
 
 A real policy uses LeRobot's own server on the GPU machine. SmolVLA needs the `smolvla` extra too
 (not run in this lane):
