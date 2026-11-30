@@ -1,0 +1,170 @@
+# Sim room: a hospital room, three nursing tasks, and a scoring harness
+
+`teleop/room.py` builds a MuJoCo hospital room around the packaged Stretch model, checks three
+tasks for success, and runs it in-process as `RoomSim`. `tools/score.py` runs trials in it and
+writes the shared trial log. `teleop.run --room <task>` loads the same room into the
+child-process simulator so demos can be recorded in it.
+
+## The room
+
+Robot frame at the start: the base faces +x and the arm reaches out along -y. Everything a task
+needs sits on the -y side of where the base parks, so the base can stay parked and only lift,
+arm, wrist and gripper move.
+
+| Thing | Shape | Size (estimate) |
+|---|---|---|
+| Supply cart | box | 0.50 x 0.40 m, top at 0.80 m |
+| Overbed table | top 0.80 x 0.40 m on one column | top at 0.85 m, over the bed |
+| Bed | box | 2.0 x 0.9 m, top at 0.55 m |
+| Supply bottle (the item) | free-jointed cylinder | radius 0.03 m, height 0.10 m, 0.1 kg |
+
+**Every size above is an estimate of a typical room, not a measurement.** They are named
+constants at the top of `teleop/room.py` (`CART`, `TABLE`, `TABLE_POST`, `BED`, `ITEM_*`).
+Everything is box and cylinder primitives; no downloaded meshes or textures.
+
+| Task | Instruction (stored with demos later) | Base parks at | Item starts |
+|---|---|---|---|
+| `fetch` | Pick up the supply bottle from the cart and hold it up. | (-0.22, 0) | on the cart, straight out from the arm |
+| `deliver` | Move the supply bottle from the cart onto the overbed table. | (0, 0) | on the cart; the table is on the other side of the arm |
+| `floor` | Pick up the supply bottle from the floor. | (1.5, 0) | on the floor |
+
+`build(task, seed=None, start=0)`: `start` picks one of 5 base offsets `(dx, dy, dyaw)` from
+`START_POSES` (up to 5 cm and 0.05 rad, never toward the furniture); `seed` moves the item up to
+`ITEM_JITTER_M` = 2 cm in x and y. `seed=None` means no jitter. Same arguments give the same
+model. At all 15 task/start combinations (seed = start), one second of idle ticks left no
+contact between the robot and any furniture (scratch check, not a test).
+
+How it is built: an XML that `<include>`s the packaged `stretch.xml` from outside the package
+loses its mesh directory, so `build` loads `stretch.xml` with `mujoco.MjSpec`, adds the room
+with `add_body` / `add_geom` / `add_light`, and compiles.
+
+## Success checks
+
+One pure predicate per task on plain numbers (`fetch_ok`, `deliver_ok`, `floor_ok`); every
+threshold is a named constant and a choice, not a measurement:
+
+- **fetch**: item bottom at least `CLEAR_M` = 5 cm above the cart top, item centre within
+  `GRASP_M` = 5 cm of the grasp centre, gripper reading below `OPEN_MIN` = 0.2 (closed on it).
+  `OPEN_MIN` sits between two readings a scratch probe took with gravity off: 0.53 open,
+  -0.056 closed on the bottle, -0.24 closed on nothing.
+- **deliver**: item centre inside the table top shrunk by `EDGE_M` = 3 cm, item bottom within
+  `Z_TOL` = 1 cm of the table top, item speed below `REST_V` = 0.02 m/s, grasp centre farther than
+  `RELEASE_M` = 10 cm from the item (let go). "Bottom" is centre z minus half-height, so a
+  bottle lying on its side does not count as delivered.
+- **floor**: item bottom at least `LIFT_M` = 10 cm above the floor and item centre within
+  `GRASP_M` of the grasp centre.
+
+`RoomSim.success()` is true only when the predicate held on every tick of the last `HOLD_S` =
+1 s of sim time (a counter updated in `send`). A one-tick visit does not count.
+
+What the tests can and cannot prove: `deliver` has a sim-level positive test because a
+placement can be written straight into the item's free-joint state. **`fetch` and `floor` have
+no sim-level positive test**: a grasp cannot be teleported honestly, so their positive cases
+are checked on plain numbers only. **Whether any of the three tasks is solvable from its start
+poses is not validated**: that needs Daniel's teleop demos in the room.
+
+## RoomSim and time
+
+`RoomSim(task, seed=None, start=0, cameras=False)` offers `SimRobot`'s backend contract
+(`positions()`, `images()`, `send(Command)`, `stop()`) plus `poses()`, `success()`, `sim_time`,
+`reset()` and `CONTROL_HZ = 30`. Joint reads and the gripper/base mappings mirror
+`MujocoServer.pull_status` / `push_command` in the installed stretch_mujoco.
+
+- The k-th `send` applies the command and steps physics until sim time reaches (k+1)/30 s:
+  16 or 17 substeps of 0.002 s. 30 sends are exactly 1.000 s of sim time (tested to 1e-9).
+- `send(Command())` keeps the previous joint targets, sets the base to zero, and still steps a tick.
+- **Physics advances only inside `send`.** A caller that skips ticks freezes the world, so the
+  inference latency of an async policy client is not modelled. All time in this lane is sim time;
+  nothing sleeps.
+- The model's 362 sensors (lidar) are switched off in `RoomSim` only; `build` leaves them on for
+  the child-process simulator.
+- `reset()` returns to the start state without recompiling (about 2 s per compile). It uses
+  `mj_resetData` plus the `home` key's ctrl, not the key's qpos, because that qpos would move the
+  base back to the origin. The `home` key is looked up by name (index 720 of 722 here).
+- `cameras=True` renders the D405 as `wrist` (270 x 480) and the D435i as `head` (424 x 240,
+  rotated upright), BGR uint8 as `SimRobot.images()` gives them. Renderers are made once.
+
+Things noticed, not fixed (not this lane's files): at head pan 0 the head camera looks along +x,
+away from every task. The packaged model's base is slow: 0.1 m/s commanded gave about 0.023 m/s
+(0.046 m in 2 s) in the package's own `scene.xml` as well as in the room.
+
+## Scoring
+
+```
+uv run python -m tools.score --task fetch --controller idle --trials 5 --seed 0 --max-seconds 5 --log data/trials/idle.jsonl
+uv run python -m tools.score --task fetch --controller waypoints --waypoints data/my_moves.json --trials 10 --seed 0
+```
+
+A controller is a callable `(positions, images, t) -> Command`, called once per tick with `t`
+in sim seconds. `idle` returns `Command()`. `waypoints` plays a JSON list of
+`{"hold_s": float, "targets": {joint: value}}` open loop; joint names must be in `LIMITS` and
+`hold_s` > 0, or it stops with the waypoint index. **No waypoint file that solves a task is in
+the repo**: Daniel writes those. Trial i uses seed S+i and start i % 5 and ends at success or at
+`--max-seconds` of sim time. Each trial appends one line of the shared trial log:
+
+```
+{"task": str, "policy": str, "env": "sim", "trial": int, "seed": int, "success": bool, "duration_s": float, "note": str}
+```
+
+`policy` is `idle` or the waypoint file's stem; `duration_s` is sim seconds; `note` is
+`start=<i % 5>`. The summary prints k/n and the Wilson 95% interval. The Wilson helper is a
+private copy until `tools/evalstats.wilson` from the train-eval lane is merged.
+
+## Recording demos in the room
+
+```
+uv run python -m teleop.run --room deliver --record
+```
+
+`SimRobot(model=...)` hands the compiled room to `StretchMujocoSimulator`, which pickles it into
+its physics process. That simulator starts from `qpos0` with all ctrl at zero (the lift drops to
+0), as it does in its default scene. The task instruction is printed at start; storing it with
+the episode is not wired into `teleop/record.py` yet.
+
+## What changed
+
+- `teleop/room.py` (new): room builder, `TASKS` with instructions, three checkers, `RoomSim`.
+- `tools/score.py` (new): trial runner, `idle` and `waypoints` controllers, trial log, Wilson.
+- `teleop/sim.py`: `SimRobot(model=None)`, passed to `StretchMujocoSimulator(model=...)`.
+- `teleop/run.py`: `--room {fetch,deliver,floor}` (sim only).
+- `tests/test_room.py` (new): 23 tests.
+
+## Why
+
+Policies need a repeatable place to be scored, with a success signal that does not depend on a
+person watching. The child-process simulator cannot report object poses or reset, so scoring
+runs in-process, and the time contract keeps trial durations in sim time whatever the laptop is
+doing. `--room` puts the same scene under teleop so demos and scoring share one world.
+
+## How to verify
+
+```
+uv sync --locked
+uv run pytest -q
+uv run python -m tools.score --task fetch --controller idle --trials 5 --seed 0 --max-seconds 5 --log data/trials/idle.jsonl
+```
+
+## Measured in this run (2026-11-30, this laptop, shared with four other lanes)
+
+- `uv run pytest -q`: 50 passed (27 existed before, 23 new in `tests/test_room.py`).
+- Idle scoring, `--task fetch --trials 5 --seed 0 --max-seconds 5`: 0/5, Wilson 95% [0.000, 0.434];
+  5 log lines, each with `duration_s` 5.0. The run took 19.0 s wall including five model builds.
+- Waypoint scoring with a scratch lift-only file (`data/lift_only.json`, not committed),
+  `--trials 2 --seed 0`: ran to the end, 0/2, each trial 20.0 sim s, `policy` = `lift_only`.
+- One 20 s idle trial without cameras (build excluded): fetch 12.2, deliver 10.8, floor 13.0 sim
+  seconds per wall second. Building a model took 1.7 to 2.3 s. Other lanes were using the laptop.
+- Earlier the same day (from the work order): 1000 in-process steps took 5.28 s with sensors on
+  and 0.18 s with sensors off.
+- `SimRobot(headless=True, model=room.build("fetch"))` in the child-process simulator: **not run**.
+  The shared heavy-run lock was held by another lane for the whole wait (two windows of 30 s
+  retries; the last holder held it from 15:37 to at least 16:00). Until it runs, `--room` is
+  unverified.
+
+## Questions an interviewer could ask
+
+1. Why does `success()` need the predicate to hold for a full second instead of on one tick, and
+   what failure would a one-tick check let through?
+2. The harness steps physics only when the controller sends. What does that hide when you later
+   score an async policy that takes 100 ms per inference, and how would you model it?
+3. Your success thresholds and furniture sizes are guesses. How would you check that a policy
+   scoring 80% here is not just exploiting a threshold, before trusting the number?
