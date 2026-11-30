@@ -1,4 +1,4 @@
-"""Hospital room: checkers on plain numbers, the built scene and RoomSim's time contract.
+"""Hospital room: checkers on plain numbers, the built scene, RoomSim's time contract, and the score harness.
 
 Each RoomSim compiles its model once per module (about 2.5 s each); tests call reset() instead of rebuilding.
 """
@@ -29,6 +29,7 @@ from teleop.room import (
     floor_ok,
 )
 from teleop.state import Command
+from tools import score
 
 H = ITEM_HALF_H
 X0, X1, Y0, Y1 = TABLE_RECT
@@ -190,3 +191,58 @@ def test_cameras_give_bgr_frames_with_simrobot_shapes():
     assert set(img) == {"wrist", "head"}
     assert img["wrist"].shape == (270, 480, 3) and img["head"].shape == (424, 240, 3)  # head upright
     assert all(v.dtype == np.uint8 for v in img.values())
+
+
+# --- score harness ---------------------------------------------------------------------------------------
+
+
+def test_waypoints_play_a_lift_move(sims, tmp_path):
+    f = tmp_path / "lift.json"
+    f.write_text(json.dumps([{"hold_s": 0.5, "targets": {"lift": 0.75}}, {"hold_s": 1.5, "targets": {"lift": 0.9}}]))
+    sim = sims["fetch"]
+    sim.reset()
+    ok, dur = score.trial(sim, score.waypoints(f), max_seconds=2.0)
+    assert not ok and dur == 2.0
+    assert abs(sim.positions()["lift"] - 0.9) < 0.02
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [{"hold_s": 1.0, "targets": {"elbow": 0.1}}],
+        [{"hold_s": 0.0, "targets": {"lift": 0.5}}],
+        [{"hold_s": -1.0, "targets": {"lift": 0.5}}],
+        [],
+    ],
+)
+def test_waypoints_reject_bad_files(tmp_path, bad):
+    f = tmp_path / "bad.json"
+    f.write_text(json.dumps(bad))
+    with pytest.raises(ValueError):
+        score.waypoints(f)
+
+
+def test_idle_trial_runs_to_max_seconds_of_sim_time(sims):
+    sim = sims["floor"]
+    sim.reset()
+    ok, dur = score.trial(sim, score.idle, max_seconds=2.0)
+    assert not ok and dur == 2.0
+    assert sim.sim_time == pytest.approx(2.0, abs=1e-9)
+
+
+def test_main_logs_the_trial_contract(tmp_path, monkeypatch, sims):
+    monkeypatch.setattr(score, "RoomSim", lambda task, seed, start: sims[task])  # reuse the compiled model
+    sims["fetch"].reset()
+    log = tmp_path / "t.jsonl"
+    score.main(["--task", "fetch", "--controller", "idle", "--trials", "1", "--seed", "3", "--max-seconds", "1", "--log", str(log)])
+    (row,) = [json.loads(line) for line in log.read_text().splitlines()]
+    assert row == {
+        "task": "fetch", "policy": "idle", "env": "sim", "trial": 0, "seed": 3,
+        "success": False, "duration_s": 1.0, "note": "start=0",
+    }
+
+
+def test_wilson_47_of_60():
+    lo, hi = score._wilson(47, 60)
+    assert (round(lo, 3), round(hi, 3)) == (0.664, 0.869)
+    assert score._wilson(0, 5)[0] == 0.0 and score._wilson(5, 5)[1] == 1.0  # no -0.000 from float noise
