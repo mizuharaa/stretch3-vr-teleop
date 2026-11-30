@@ -58,6 +58,8 @@ It reads `meta/info.json` and checks: `codebase_version == "v3.0"` (what lerobot
 `fps`, `observation.state` dtype float32 and shape `[5]` with the names from `teleop.record.STATE_NAMES`, `action`
 float32 shape `[7]` with `ACTION_NAMES`, `observation.images.wrist` and `.head` present as 3-channel video,
 positive totals, and with `--episodes` the episode count and the summed resampled frame count.
+The converter builds its schema from the files, so an episode set missing a camera converts,
+and this check is what rejects it (`observation.images.<cam> missing`): run it before training.
 It decodes no dataset frame; decoding the dataset was proven with the LeRobot probe below.
 `--episodes` does decode the source MP4s, because `tools.episodes.load` counts their frames.
 
@@ -71,50 +73,59 @@ numbers show how far open-loop replay drifts; they are not a reproduction error.
 
 ## Measured (2026-11-30, this laptop)
 
-Tests: `uv run pytest -q` -> 55 passed (27 before this lane).
+Tests: `uv run pytest -q` -> 58 passed (27 before this lane).
 
-Conversion of two synthetic episodes written by `Recorder` with jittered ~26 Hz timestamps
-(scratch script, not committed), lerobot 0.4.4, exit 0:
-
-```
-ep_20261130_151920_524: measured 25.9 Hz, rows in 80, frames out 92, rows repeated 13, rows dropped 1
-ep_20261130_151920_732: measured 25.7 Hz, rows in 55, frames out 64, rows repeated 10, rows dropped 1
-wrote 2 episodes at 30 fps to data\synth_ds
-```
-
-`tests/fixtures/dataset_info.json` is that run's `meta/info.json`.
+Conversion of two synthetic episodes written by `Recorder` with jittered ~26 Hz timestamps starting
+at t = 5000 s (scratch script, not committed), lerobot 0.4.4, exit 0:
 
 ```
-$ uv run python -m tools.check_dataset data/synth_ds --fps 30 --episodes data/synth_eps    # exit 0
-OK data\synth_ds: v3.0, 30 fps, 2 episodes, 156 frames
-$ uv run python -m tools.check_dataset data/synth_ds --fps 25 --episodes data/synth_eps    # exit 1
+ep_20261130_161117_720: measured 26.1 Hz, rows in 70, frames out 80, rows repeated 11, rows dropped 1
+ep_20261130_161117_922: measured 25.9 Hz, rows in 50, frames out 57, rows repeated 8, rows dropped 1
+wrote 2 episodes at 30 fps to data\chk_ds
+```
+
+(The first line was cut from the run log by a `tail`; it is recomputed with the same
+`load` + `resample_indices` in the project venv. The second line, recomputed the same way, matches
+the converter's printed line exactly, and the probe below shows 80 frames in episode 0.)
+
+`tests/fixtures/dataset_info.json` is the `meta/info.json` of an earlier conversion the same day
+(two episodes, 156 frames). This run's `info.json` is identical to it except `total_frames`.
+
+```
+$ uv run python -m tools.check_dataset data/chk_ds --fps 30 --episodes data/chk_eps    # exit 0
+OK data\chk_ds: v3.0, 30 fps, 2 episodes, 137 frames
+$ uv run python -m tools.check_dataset data/chk_ds --fps 25 --episodes data/chk_eps    # exit 1
 FAIL fps 30 != 25
-FAIL total_frames 156 != 130 from the episodes
+FAIL total_frames 137 != 115 from the episodes
 ```
 
-LeRobot probe (`LeRobotDataset("local/stretch3_demos", root="data/synth_ds")`, 156 frames,
-2 episodes, 30 fps; first and last frame of each episode, both cameras decoded by pyav):
+LeRobot probe (`LeRobotDataset("local/stretch3_demos", root="data/chk_ds")`, 137 frames,
+2 episodes, 30 fps, v3.0; first and last frame of each episode, both cameras decoded by pyav;
+the synthetic frames are flat grey, so the mean shows which source frame was decoded):
 
-| index | episode | frame | state | action | wrist image | head image |
+| index | episode | frame | state | action | wrist image (mean) | head image (mean) |
 |---|---|---|---|---|---|---|
-| 0 | 0 | 0 | (5,) float32 | (7,) float32 | (3, 270, 480) float32 | (3, 240, 424) float32 |
-| 91 | 0 | 91 | (5,) float32 | (7,) float32 | (3, 270, 480) float32 | (3, 240, 424) float32 |
-| 92 | 1 | 0 | (5,) float32 | (7,) float32 | (3, 270, 480) float32 | (3, 240, 424) float32 |
-| 155 | 1 | 63 | (5,) float32 | (7,) float32 | (3, 270, 480) float32 | (3, 240, 424) float32 |
+| 0 | 0 | 0 | (5,) float32 | (7,) float32 | (3, 270, 480) float32 (0.0) | (3, 240, 424) float32 (0.9778) |
+| 79 | 0 | 79 | (5,) float32 | (7,) float32 | (3, 270, 480) float32 (0.2523) | (3, 240, 424) float32 (0.719) |
+| 80 | 1 | 0 | (5,) float32 | (7,) float32 | (3, 270, 480) float32 (0.0) | (3, 240, 424) float32 (0.9778) |
+| 136 | 1 | 56 | (5,) float32 | (7,) float32 | (3, 270, 480) float32 (0.1739) | (3, 240, 424) float32 (0.7935) |
 
 Sim replay: one headless episode recorded with `SimRobot(headless=True, cameras=True)` +
-`Recorder` (scratch script), 3 s, lift target ramped up 0.1 m over 2 s: 77 rows at 25.6 Hz,
-recorded lift 0.5708 -> 0.6242 m. `uv run python -m tools.replay <ep> --headless`:
+`Recorder` (scratch script), 3 s, lift target ramped up 0.1 m over 2 s: 78 rows at 25.8 Hz,
+recorded lift 0.5633 -> 0.6199 m. `uv run python -m tools.replay <ep> --headless`, exit 0:
 
 ```
 replay diagnostics (|replayed - recorded| position, m for lift/arm, rad otherwise)
   open-loop replay: this does not reproduce the original simulator state or physics clock
-  lift         max 0.0185  mean 0.0129
-  arm          max 0.0015  mean 0.0004
-  wrist_yaw    max 0.0021  mean 0.0007
-  wrist_pitch  max 0.0050  mean 0.0043
-  gripper      max 0.0014  mean 0.0004
+  lift         max 0.0162  mean 0.0101
+  arm          max 0.0017  mean 0.0005
+  wrist_yaw    max 0.0030  mean 0.0008
+  wrist_pitch  max 0.0049  mean 0.0043
+  gripper      max 0.0005  mean 0.0004
 ```
+
+A sim script on Windows needs `if __name__ == "__main__":`: `SimRobot` starts MuJoCo in a spawned
+process, and without the guard the child re-runs the script and fails with a `freeze_support` error.
 
 ## What changed
 
@@ -147,5 +158,5 @@ the wrong speed. The checker and replay give two cheap ways to catch a bad datas
    cannot be interpolated honestly, and the same index must pick the frame and the row.)
 2. Your sim demos are resampled on wall-clock time. When does that differ from physics time, and
    what would you change to resample on sim time instead?
-3. Replay drifts about 1-2 cm on the lift. Is that a bug in replay or in the recording, and how
+3. Replay drifts about 1.6 cm at most on the lift. Is that a bug in replay or in the recording, and how
    would you tell the difference?
