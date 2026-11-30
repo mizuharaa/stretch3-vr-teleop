@@ -69,12 +69,14 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         if args.cmd == "schedule":
+            rows = schedule(args.participants, args.conditions, args.seed)
             print("participant,first,second")
-            for pid, order in schedule(args.participants, args.conditions, args.seed):
+            for pid, order in rows:
                 print(f"{pid},{order[0]},{order[1]}")
         else:
+            rows = score_file(args.csv, args.cmd)
             print("participant,condition,score")
-            for pid, cond, score in score_file(args.csv, args.cmd):
+            for pid, cond, score in rows:
                 print(f"{pid},{cond},{score:.1f}")
     except ValueError as e:
         raise SystemExit(f"error: {e}")
