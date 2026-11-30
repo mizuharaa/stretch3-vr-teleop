@@ -128,13 +128,6 @@ Each prints `n`, median, p95, min and max in ms, the unpaired / ambiguous (photo
   60 Hz monitor). A faster monitor helps. Digits caught mid-update are unreadable: leave the cell
   blank.
 
-## Someone else's number
-
-Another group reported 94.5 ms glass-to-glass for their setup: a Quest 3 showing a ZED Mini stereo
-camera sent from a Jetson Orin. That is their number for their hardware and sender, not for the
-Stretch D405 / D435i over this repo's path, and not something measured here. (Citation to be added
-before this is quoted.)
-
 ## Log
 
 Baseline first; each later row changes one thing and names it.
