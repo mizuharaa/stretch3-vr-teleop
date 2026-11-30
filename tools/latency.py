@@ -5,7 +5,8 @@
 
 photodiode: CSV with header t_us,led,photo. led = LED drive level (LED at the robot camera lens),
 photo = photodiode level (photodiode on the headset lens). Each LED rising edge is matched to the
-next unused photodiode rising edge within the window; nothing is guessed (see latencies()).
+next unused photodiode rising edge within the window; flashes whose edge could belong to either of
+two flashes are counted ambiguous, not paired (see latencies() for the one assumption left).
 pairs: CSV with header source,headset, one event per row. A blank headset cell = the event never
 showed up in the headset (dropped).
 """
@@ -43,20 +44,29 @@ def latencies(led, photo, window):
     """Pair LED edges with photodiode edges (same units as window). Returns (latencies, unpaired, ambiguous).
 
     LED edge i's candidate is the first photodiode edge later than it and not already used. No
-    candidate within window -> unpaired. Next LED edge before the candidate -> ambiguous (it could
-    belong to either flash), not paired. Each photodiode edge pairs at most once.
+    candidate within window -> unpaired. Next LED edge before the candidate -> that edge could
+    belong to either flash, so both flash i and flash i + 1 are ambiguous, not paired. Each
+    photodiode edge pairs at most once.
+
+    Assumption: each latency is shorter than the gap to the next flash. With every gap longer than
+    the window this always holds (a longer latency is unpaired anyway); with closer flashes, a
+    missed edge plus a latency longer than the gap can still give a wrong pairing.
     """
-    lat, unpaired, ambiguous, j = [], 0, 0, 0
+    lat, unpaired, ambiguous, j, shared = [], 0, 0, 0, False
     for i, a in enumerate(led):
         while j < len(photo) and photo[j] <= a:
             j += 1  # earlier edges either already paired or belong to nothing we sent
         if j == len(photo) or photo[j] - a > window:
             unpaired += 1
-        elif i + 1 < len(led) and led[i + 1] < photo[j]:
+            shared = False
+            continue
+        clash = i + 1 < len(led) and led[i + 1] < photo[j]
+        if shared or clash:  # shared: flash i - 1 clashed over this same candidate edge
             ambiguous += 1
         else:
             lat.append(photo[j] - a)
             j += 1
+        shared = clash
     return lat, unpaired, ambiguous
 
 

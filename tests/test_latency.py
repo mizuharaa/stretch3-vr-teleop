@@ -58,12 +58,12 @@ def test_missing_edge_with_flashes_closer_than_window_is_ambiguous_not_misattrib
     d = [100.0] * 10
     d[3] = None
     lat, unpaired, ambiguous = run(on, d)
-    assert (len(lat), unpaired, ambiguous) == (9, 0, 1)
+    assert (len(lat), unpaired, ambiguous) == (8, 0, 2)  # the missed flash and the next one share an edge
     assert all(abs(x - 100.0) <= DT for x in lat)  # no 500 ms pairing with the next flash's edge
 
 
 def test_a_photodiode_edge_is_never_used_twice():
-    assert latencies([0.0, 500.0], [600.0], 1000.0) == ([100.0], 0, 1)
+    assert latencies([0.0, 500.0], [600.0], 1000.0) == ([], 0, 2)  # 600 could be either flash's
     assert latencies([0.0, 1500.0], [100.0], 2000.0) == ([100.0], 1, 0)
 
 

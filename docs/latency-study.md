@@ -16,9 +16,12 @@ data and none of it is a result.
 
 ## Decisions
 
-- Matching never guesses. Each photodiode edge pairs at most once. If the next LED edge comes before
-  an LED edge's candidate, the flash is `ambiguous` and skipped; nothing within the window is
-  `unpaired`. Nearest-edge matching would turn one missed flash into a run of wrong latencies.
+- Matching pairs only what it can attribute. Each photodiode edge pairs at most once. If the next
+  LED edge comes before an LED edge's candidate, that edge could belong to either flash, so both
+  flashes are `ambiguous` and skipped; nothing within the window is `unpaired`. Nearest-edge
+  matching would turn one missed flash into a run of wrong latencies. One assumption is left: each
+  latency is shorter than the gap to the next flash. Flash gaps longer than the window make it
+  always true, which is why the method asks for them.
 - Edges use hysteresis at 40 % / 60 % of the way from the signal's min to its max, so noise on a
   step gives one edge. The headset's pulsed display gives a pulse train; the first pulse after an
   LED edge is the one that counts, the rest are skipped by the matcher.

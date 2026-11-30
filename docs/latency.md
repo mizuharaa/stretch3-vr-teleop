@@ -47,8 +47,10 @@ Flashing:
 - Random gaps between flashes, so they do not lock to the camera frame rate or display refresh.
 - Every gap longer than `--window-ms` (default 1000 ms), and the window longer than the worst
   latency you expect. If two flashes fall inside one window and a flash is missed, the tool cannot
-  tell which flash the next photodiode edge belongs to; it counts that flash as `ambiguous` instead
-  of guessing. With gaps longer than the window, nothing is ambiguous.
+  tell which flash the next photodiode edge belongs to; it counts both flashes as `ambiguous`
+  instead of pairing either. With gaps longer than the window, nothing is ambiguous and every
+  pairing is forced. With closer flashes, each pairing assumes the latency is shorter than the gap
+  to the next flash, which is why the gaps must be longer than the window.
 
 The log is a CSV that any logger must produce (the microcontroller sketch is later work). Made-up
 values, format only:
