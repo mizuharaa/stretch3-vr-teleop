@@ -151,6 +151,12 @@ def test_deliver_one_tick_visit_does_not_succeed(sims):
     start = sim.poses()["item"][:3].copy()
     _put_item(sim, ON_TABLE)
     sim.send(Command())
+    assert not sim.success()  # one tick on the table
+    for _ in range(HOLD_TICKS - 2):
+        sim.send(Command())
+    assert not sim.success()  # HOLD_TICKS - 1 ticks: still one short
+    sim.send(Command())
+    assert sim.success()  # exactly HOLD_TICKS
     _put_item(sim, start)
     for _ in range(HOLD_TICKS + 5):
         sim.send(Command())
