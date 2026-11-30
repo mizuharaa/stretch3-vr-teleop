@@ -55,8 +55,8 @@ differ from the first one.
 ## check_dataset reads only the dataset's metadata
 
 It reads `meta/info.json` and checks: `codebase_version == "v3.0"` (what lerobot 0.4.4 writes),
-`fps`, `observation.state` shape `[5]` with the names from `teleop.record.STATE_NAMES`, `action`
-shape `[7]` with `ACTION_NAMES`, `observation.images.wrist` and `.head` present as 3-channel video,
+`fps`, `observation.state` dtype float32 and shape `[5]` with the names from `teleop.record.STATE_NAMES`, `action`
+float32 shape `[7]` with `ACTION_NAMES`, `observation.images.wrist` and `.head` present as 3-channel video,
 positive totals, and with `--episodes` the episode count and the summed resampled frame count.
 It decodes no dataset frame; decoding the dataset was proven with the LeRobot probe below.
 `--episodes` does decode the source MP4s, because `tools.episodes.load` counts their frames.

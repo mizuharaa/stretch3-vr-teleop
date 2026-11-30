@@ -26,6 +26,7 @@ def test_fixture_passes():
         (lambda i: i.update(codebase_version="v2.1"), "codebase_version"),
         (lambda i: i["features"]["observation.state"].update(shape=[6]), "observation.state shape"),
         (lambda i: i["features"]["action"]["names"].reverse(), "action names"),
+        (lambda i: i["features"]["action"].update(dtype="string"), "action dtype"),
         (lambda i: i["features"].pop("observation.images.head"), "observation.images.head missing"),
         (lambda i: i["features"]["observation.images.wrist"].update(shape=[270, 480, 1]), "observation.images.wrist"),
         (lambda i: i.update(total_frames=0), "total_frames"),

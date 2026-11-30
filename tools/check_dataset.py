@@ -31,6 +31,8 @@ def check(info: dict, fps: int, expected: tuple[int, int] | None = None) -> list
         if f is None:
             errors.append(f"{key} missing")
             continue
+        if f.get("dtype") != "float32":
+            errors.append(f"{key} dtype {f.get('dtype')!r} != 'float32'")
         if list(f.get("shape", [])) != [len(names)]:
             errors.append(f"{key} shape {f.get('shape')} != [{len(names)}]")
         if f.get("names") != names:
