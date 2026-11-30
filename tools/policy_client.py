@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 from lerobot.robots import Robot, RobotConfig
 
-from teleop.policy import ACTION_KEYS, OBS_KEYS, act, observation, open_backend, park
+from teleop.policy import ACTION_KEYS, OBS_KEYS, SIM_GONE, act, observation, open_backend, park
 from teleop.state import LIMITS
 
 SIZES = {"wrist": (270, 480), "head": (240, 424)}  # (h, w): Web Teleop's sizes, used by the sim and cameras.py
@@ -167,6 +167,10 @@ def main() -> None:
         client.control_loop(task=args.task)
     except KeyboardInterrupt:
         print("interrupted: parking")
+    except SIM_GONE as e:  # the sim's own process took the Ctrl-C first and shut down mid-loop
+        if args.robot != "sim":
+            raise
+        print(f"sim shut itself down: parking ({e!r})")
     finally:
         try:
             robot.disconnect()  # first, and also when RobotClient() raised after connect()
