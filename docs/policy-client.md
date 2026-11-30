@@ -98,7 +98,18 @@ law; Daniel can lift it once there is a stop rule he trusts for the base.
 - Ctrl-C, `kill` (SIGTERM) or Ctrl-Break on Windows: `main`'s `finally` calls `stop()` on the backend,
   which zeroes the base and stops the sim or `stretch_body`. On the real robot the run-stop button on the
   head is the hardware stop and does not depend on any of this code.
-- A failed handshake (no server), any exception, or a `stop_reason`: the backend is stopped once.
+- A failed handshake (no server), an exception from `send_action`, or a `stop_reason`: the backend is
+  stopped once.
+- An exception from `get_observation` (a camera or the sim failing) does **not** stop the run. LeRobot's
+  `control_loop_observation` catches every exception there, logs it and keeps looping. No new observation
+  reaches the server, so no new chunk comes back: once the queue is empty this is the silent link of
+  CORE item 3 below, not a `stop()`.
+- A real console Ctrl-C (or Ctrl-Break) also reaches the sim's MuJoCo process, and stretch_mujoco may
+  shut itself down before the client does. Its methods then raise `ConnectionError` or `EOFError`
+  (`teleop.policy.SIM_GONE`): in `stop()`, where `teleop.policy.park` accepts them, or in the next
+  `send_action`, where `main` treats them like Ctrl-C. Both only for the sim; for real and fake they
+  still surface. The client closes the gRPC channel in its own `finally`, so a failed park cannot skip
+  it. After Ctrl-Break, stretch_mujoco's own `atexit` hook still prints an ignored `BrokenPipeError`.
 - stretch_mujoco (like stretch_body) installs its own Ctrl-C and SIGTERM handlers when it starts. The client
   takes them back right after the backend is built, so every stop goes through the same `finally`.
 - On shutdown LeRobot's receive thread logs `Error receiving actions ... CANCELLED ... Channel closed!`.
@@ -119,8 +130,9 @@ immediately. It stays closed until both stubs stop raising `NotImplementedError`
    client hands the adapter only the action dict, never its timestamp.
 3. **A watchdog for a silent link.** When the action queue runs dry or the server dies, no action arrives
    and `send_action` is never called, so `stop_reason` never runs. The arm then holds its last position
-   target and the base is already zero. Whether that is enough, or a timer must call `stop()`, is
-   Daniel's decision.
+   target and the base is already zero. A failing `get_observation` ends up here too: LeRobot catches
+   its exception and keeps looping, the server gets no observation and the queue drains. Whether that
+   is enough, or a timer must call `stop()`, is Daniel's decision.
 
 `MAX_SPEED` and `MAX_GAP_S` in `teleop/policy.py` are placeholders for him to choose.
 
@@ -134,6 +146,10 @@ immediately. It stays closed until both stubs stop raising `NotImplementedError`
 
 `teleop/policy.py` (new), `tools/policy_client.py`, `tools/fake_policy_server.py`, `tests/test_policy.py`,
 this file. No existing file was edited.
+
+After review: the sim command pins `opencv-python==4.12.0.88`; `teleop.policy.park` and `main` tolerate
+a sim that already shut itself down on Ctrl-C, and the client closes its channel in its own `finally`;
+the stop rules now say that an observation failure does not stop the run.
 
 ## Why
 
@@ -156,10 +172,12 @@ localhost:8080, actions-per-chunk 50, fps 30.
 
 | Check | Result |
 |---|---|
-| `uv run pytest -q` | 45 passed, 13 xfailed (27 passed before this lane) |
+| `uv run pytest -q` | 51 passed, 13 xfailed (27 passed before this lane) |
 | Fake round trip, 10.0 s of control loop, stopped with Ctrl-C | 221 commands sent; every base command (0.0, 0.0) while the server sent (0.2, 0.5); `stop()` called once; client and server exit 0; port 8080 free afterwards |
-| Same, stopped with Ctrl-Break (Windows' terminate) | 219 commands; base (0.0, 0.0); `stop()` once; both exit 0 |
-| Sim round trip (headless, cameras on), 10.0 s of control loop, Ctrl-C | 225 commands; base (0.0, 0.0); `stop()` once; sim reported 3.5 s simulated runtime; both exit 0; port free |
+| Same, stopped with Ctrl-Break (Windows' terminate), after the `park` fix | 222 commands; base (0.0, 0.0); `stop()` once; client and server exit 0xC000013A (STATUS_CONTROL_C_EXIT, measured on the `uv` process; the client inside still printed its stop line); port free |
+| Sim round trip (headless, cameras on), 10.0 s of control loop, Ctrl-C, five runs after the review fixes | 225 to 233 commands; base (0.0, 0.0); `stop()` once; client and server exit 0 in all five; port free. Shutdown paths seen: sim still running at park (2), sim already down at park, `ConnectionError` accepted (2), sim down mid-loop then at park (1) |
+| Same sim run with only the `park` fix (one run) | client exit 1: the sim's `ConnectionError` came out of `send_action`, which led to the mid-loop fix |
+| Sim, Ctrl-Break, after the fixes | 217 commands; base (0.0, 0.0); `stop()` once, sim already down (`BrokenPipeError` accepted); exit 0xC000013A as above |
 | Client with no server running | exit 1, `no policy server at localhost:8080`, `stop()` called once, 0 commands |
 | Camera names through LeRobot's `raw_observation_to_observation`, policy features `observation.images.camera1/camera2` | with `--cameras wrist=camera1 head=camera2`: OK, state (1, 5), images (1, 3, 224, 224); without: `KeyError 'observation.images.wrist'` |
 | `teleop.robot` imported in any client run (`-X importtime`) | 0 times |
