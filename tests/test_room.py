@@ -56,9 +56,12 @@ def test_fetch_false_cases():
 def test_floor_true_and_false():
     lifted = np.array([1.5, -0.65, LIFT_M + H + 0.01])
     on_floor = np.array([1.5, -0.65, H])
-    assert floor_ok(lifted, H, lifted)
-    assert not floor_ok(on_floor, H, on_floor)  # near the grasp centre but not lifted
-    assert not floor_ok(lifted, H, lifted + [GRASP_M + 0.01, 0, 0])  # lifted, far from the grasp
+    assert floor_ok(lifted, H, lifted, OPEN_MIN - 0.1)
+    assert not floor_ok(on_floor, H, on_floor, OPEN_MIN - 0.1)  # near the grasp centre but not lifted
+    assert not floor_ok(lifted, H, lifted + [GRASP_M + 0.01, 0, 0], OPEN_MIN - 0.1)  # lifted, far from the grasp
+    # Resting on the bed (top 0.55) beside an open gripper (0.53): lifted and near, but not held.
+    on_bed = np.array([1.5, -0.65, 0.55 + H])
+    assert not floor_ok(on_bed, H, on_bed, 0.53)
 
 
 def test_deliver_true_when_resting_on_table_and_released():

@@ -51,8 +51,10 @@ threshold is a named constant and a choice, not a measurement:
   `Z_TOL` = 1 cm of the table top, item speed below `REST_V` = 0.02 m/s, grasp centre farther than
   `RELEASE_M` = 10 cm from the item (let go). "Bottom" is centre z minus half-height, so a
   bottle lying on its side does not count as delivered.
-- **floor**: item bottom at least `LIFT_M` = 10 cm above the floor and item centre within
-  `GRASP_M` of the grasp centre.
+- **floor**: item bottom at least `LIFT_M` = 10 cm above the floor, item centre within
+  `GRASP_M` of the grasp centre, and gripper opening below `OPEN_MIN` (closed on something), as in
+  fetch. Without the gripper term a bottle resting on the bed next to an open gripper (0.53) read
+  success; that case is now a negative test.
 
 `RoomSim.success()` is true only when the predicate held on every tick of the last `HOLD_S` =
 1 s of sim time (a counter updated in `send`). A one-tick visit does not count.

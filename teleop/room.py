@@ -88,9 +88,9 @@ def deliver_ok(item, half_h, speed, grasp, table_top=TABLE_TOP, rect=TABLE_RECT)
     )
 
 
-def floor_ok(item, half_h, grasp, floor=FLOOR_Z) -> bool:
-    """Item lifted off the floor and at the grasp centre."""
-    return bool(item[2] - half_h >= floor + LIFT_M and math.dist(item, grasp) <= GRASP_M)
+def floor_ok(item, half_h, grasp, opening, floor=FLOOR_Z) -> bool:
+    """Item lifted off the floor, at the grasp centre, gripper closed on it."""
+    return bool(item[2] - half_h >= floor + LIFT_M and math.dist(item, grasp) <= GRASP_M and opening < OPEN_MIN)
 
 
 def _box(parent, name, box, rgba):
@@ -220,7 +220,7 @@ class RoomSim:
         if self.task == "deliver":
             speed = float(np.linalg.norm(self.data.qvel[self.item_dof : self.item_dof + 3]))
             return deliver_ok(item, ITEM_HALF_H, speed, grasp)
-        return floor_ok(item, ITEM_HALF_H, grasp)
+        return floor_ok(item, ITEM_HALF_H, grasp, self.positions()["gripper"])
 
     def stop(self) -> None:
         self.data.ctrl[:2] = 0.0  # wheels
