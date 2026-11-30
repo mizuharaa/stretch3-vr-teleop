@@ -33,10 +33,13 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
 def read_trials(paths) -> list[dict]:
     trials = []
     for path in paths:
-        for i, line in enumerate(Path(path).read_text().splitlines(), 1):
+        for i, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
             if not line.strip():
                 continue
-            t = json.loads(line)
+            try:
+                t = json.loads(line)
+            except json.JSONDecodeError as e:
+                raise ValueError(f"{path}:{i}: {e}") from e
             # Real trials are hand-written, so catch the typos that would silently change a rate.
             if missing := [k for k in KEYS if k not in t]:
                 raise ValueError(f"{path}:{i}: missing {missing}")

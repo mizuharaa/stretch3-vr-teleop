@@ -40,6 +40,9 @@ def test_read_trials_rejects_a_bad_line(tmp_path):
     log.write_text(json.dumps(trial("act", "fetch", "real", "yes")) + "\n")
     with pytest.raises(ValueError, match="success"):
         read_trials([log])
+    log.write_text('{"task": "fetch",\n')
+    with pytest.raises(ValueError, match="t.jsonl:1"):
+        read_trials([log])
 
 
 def test_summarize_prints_counts_and_interval(tmp_path, capsys):
