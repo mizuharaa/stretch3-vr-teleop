@@ -1,0 +1,192 @@
+"""Hospital room: checkers on plain numbers, the built scene and RoomSim's time contract.
+
+Each RoomSim compiles its model once per module (about 2.5 s each); tests call reset() instead of rebuilding.
+"""
+
+import json
+
+import numpy as np
+import pytest
+
+from teleop import room
+from teleop.room import (
+    CART_TOP,
+    CLEAR_M,
+    EDGE_M,
+    GRASP_M,
+    HOLD_S,
+    ITEM_HALF_H,
+    LIFT_M,
+    OPEN_MIN,
+    RELEASE_M,
+    REST_V,
+    TABLE_RECT,
+    TABLE_TOP,
+    Z_TOL,
+    RoomSim,
+    deliver_ok,
+    fetch_ok,
+    floor_ok,
+)
+from teleop.state import Command
+
+H = ITEM_HALF_H
+X0, X1, Y0, Y1 = TABLE_RECT
+ON_TABLE = np.array([(X0 + X1) / 2, (Y0 + Y1) / 2, TABLE_TOP + H])  # centre of the table top, resting
+HOLD_TICKS = round(HOLD_S * RoomSim.CONTROL_HZ)
+
+
+# --- checkers on plain numbers -------------------------------------------------------------------------
+
+
+def test_fetch_true_when_lifted_held_and_closed():
+    item = np.array([0.0, -0.7, CART_TOP + CLEAR_M + H + 0.01])
+    assert fetch_ok(item, H, item + [0, 0, 0.01], OPEN_MIN - 0.1)
+
+
+def test_fetch_false_cases():
+    lifted = np.array([0.0, -0.7, CART_TOP + CLEAR_M + H + 0.01])
+    resting = np.array([0.0, -0.7, CART_TOP + H])
+    assert not fetch_ok(resting, H, resting, OPEN_MIN - 0.1)  # near the grasp centre but not lifted
+    assert not fetch_ok(lifted, H, lifted + [0, 0, GRASP_M + 0.01], OPEN_MIN - 0.1)  # lifted, far from the grasp
+    assert not fetch_ok(lifted, H, lifted, OPEN_MIN + 0.1)  # gripper open: not holding it
+
+
+def test_floor_true_and_false():
+    lifted = np.array([1.5, -0.65, LIFT_M + H + 0.01])
+    on_floor = np.array([1.5, -0.65, H])
+    assert floor_ok(lifted, H, lifted)
+    assert not floor_ok(on_floor, H, on_floor)  # near the grasp centre but not lifted
+    assert not floor_ok(lifted, H, lifted + [GRASP_M + 0.01, 0, 0])  # lifted, far from the grasp
+
+
+def test_deliver_true_when_resting_on_table_and_released():
+    assert deliver_ok(ON_TABLE, H, 0.0, ON_TABLE + [0, 0, RELEASE_M + 0.05])
+
+
+def test_deliver_false_cases():
+    away = ON_TABLE + [0, 0, RELEASE_M + 0.05]
+    beside = np.array([X1 + 0.05, ON_TABLE[1], ON_TABLE[2]])  # table height, outside the top
+    assert not deliver_ok(beside, H, 0.0, beside + [0, 0, RELEASE_M + 0.05])
+    assert not deliver_ok(np.array([X1 - EDGE_M / 2, *ON_TABLE[1:]]), H, 0.0, away)  # on the edge strip
+    assert not deliver_ok(ON_TABLE, H, 0.0, ON_TABLE + [0, 0, RELEASE_M - 0.01])  # still in the gripper
+    assert not deliver_ok(ON_TABLE + [0, 0, Z_TOL + 0.01], H, 0.0, away)  # hovering above the top
+    assert not deliver_ok(ON_TABLE, H, REST_V + 0.01, away)  # still moving
+
+
+# --- the built scene -----------------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def sims():
+    s = {task: RoomSim(task) for task in room.TASKS}
+    yield s
+    for sim in s.values():
+        sim.stop()
+
+
+def test_build_has_the_room_for_every_task(sims):
+    for task, sim in sims.items():
+        for body in ("bed", "overbed_table", "supply_cart", "item"):
+            assert sim.model.body(body).id > 0, (task, body)
+        assert sim.model.geom("floor").id >= 0
+        assert room.TASKS[task].instruction
+
+
+def test_seed_jitters_the_item_and_same_args_give_the_same_model():
+    a, b, c = room.build("fetch", seed=1), room.build("fetch", seed=1), room.build("fetch", seed=2)
+    pos = lambda m: m.body("item").pos.copy()  # noqa: E731
+    assert np.array_equal(pos(a), pos(b))
+    assert not np.allclose(pos(a), pos(c))
+    assert np.array_equal(a.body("base_link").pos, b.body("base_link").pos)
+
+
+def test_start_picks_a_robot_pose():
+    assert len(room.START_POSES) == 5
+    base = lambda m: m.body("base_link").pos.copy()  # noqa: E731
+    assert not np.allclose(base(room.build("floor", start=0)), base(room.build("floor", start=1)))
+
+
+# --- RoomSim -------------------------------------------------------------------------------------------
+
+
+def test_thirty_sends_are_one_second(sims):
+    sim = sims["fetch"]
+    sim.reset()
+    t0 = sim.sim_time
+    for _ in range(30):
+        sim.send(Command())
+    assert abs(sim.sim_time - t0 - 1.0) < 1e-9
+
+
+def test_idle_second_leaves_the_item_and_does_not_succeed(sims):
+    for task, sim in sims.items():
+        sim.reset()
+        start = sim.poses()["item"][:3].copy()
+        for _ in range(30):
+            sim.send(Command())
+        assert np.linalg.norm(sim.poses()["item"][:3] - start) < 0.01, task
+        assert not sim.success(), task
+
+
+def _put_item(sim, xyz):
+    q = sim.data.qpos[sim.item_qpos : sim.item_qpos + 7]
+    q[:3], q[3:] = xyz, (1, 0, 0, 0)
+    sim.data.qvel[sim.item_dof : sim.item_dof + 6] = 0
+
+
+def test_deliver_succeeds_after_holding_on_the_table(sims):
+    sim = sims["deliver"]
+    sim.reset()
+    _put_item(sim, ON_TABLE)
+    for _ in range(HOLD_TICKS + 5):
+        sim.send(Command())
+    assert sim.success()
+
+
+def test_deliver_one_tick_visit_does_not_succeed(sims):
+    sim = sims["deliver"]
+    sim.reset()
+    start = sim.poses()["item"][:3].copy()
+    _put_item(sim, ON_TABLE)
+    sim.send(Command())
+    _put_item(sim, start)
+    for _ in range(HOLD_TICKS + 5):
+        sim.send(Command())
+        assert not sim.success()
+
+
+def test_deliver_falling_past_the_table_never_succeeds(sims):
+    sim = sims["deliver"]
+    sim.reset()
+    _put_item(sim, [X1 + 0.06, ON_TABLE[1], TABLE_TOP + 0.4])  # beside the top, falls past its height
+    for _ in range(2 * HOLD_TICKS):
+        sim.send(Command())
+        assert not sim.success()
+    assert sim.poses()["item"][2] < TABLE_TOP  # it really fell past
+
+
+def test_lift_target_moves_lift_and_base_velocity_moves_base(sims):
+    sim = sims["fetch"]
+    sim.reset()
+    lift0 = sim.positions()["lift"]
+    for _ in range(30):
+        sim.send(Command({"lift": lift0 + 0.2}))
+    assert sim.positions()["lift"] > lift0 + 0.15
+    base1 = sim.poses()["base"][:2].copy()
+    for _ in range(30):
+        sim.send(Command(base_v=0.1))
+    # The packaged model's wheels slip: about 0.023 m/s for 0.1 m/s commanded, in its stock scene too.
+    assert sim.poses()["base"][0] - base1[0] > 0.01  # forward is +x at start pose 0
+
+
+def test_cameras_give_bgr_frames_with_simrobot_shapes():
+    sim = RoomSim("fetch", cameras=True)
+    try:
+        sim.send(Command())
+        img = sim.images()
+    finally:
+        sim.stop()
+    assert set(img) == {"wrist", "head"}
+    assert img["wrist"].shape == (270, 480, 3) and img["head"].shape == (424, 240, 3)  # head upright
+    assert all(v.dtype == np.uint8 for v in img.values())
