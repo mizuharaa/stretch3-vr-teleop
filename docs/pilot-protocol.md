@@ -74,7 +74,8 @@ measure, take the per-participant difference (VR minus Web):
 
 - Paired t-test on the differences if they look roughly symmetric without outliers (plot them; a
   normality test has little power at n = 12), otherwise Wilcoxon signed-rank.
-- Report the median difference with a confidence interval, not only a p value.
+- Report the difference (mean for the t-test, median for Wilcoxon) with a confidence interval, not
+  only a p value.
 - Check for an order effect: compare the differences of the VR-first and Web-first groups.
 - Success counts are reported per condition and task; no test at this n.
 
