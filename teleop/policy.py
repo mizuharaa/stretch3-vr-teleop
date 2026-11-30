@@ -119,6 +119,18 @@ def open_backend(kind: str, make: Callable):
     return make()
 
 
+def park(backend, kind: str) -> None:
+    """backend.stop() at the end of a run. A real console Ctrl-C (or Ctrl-Break) also reaches the sim's own
+    process and stretch_mujoco's handler, so the sim may already have shut itself down: its stop() then raises
+    ConnectionError (or EOFError from a dead proxy). That is tolerated for the sim only; real and fake raise."""
+    try:
+        backend.stop()
+    except (ConnectionError, EOFError) as e:
+        if kind != "sim":
+            raise
+        print(f"sim had already shut itself down: {e!r}")
+
+
 def act(backend, kind: str, action: dict[str, float], prev: dict[str, float] | None, dt: float | None):
     """Send one policy action, or park and raise SystemExit when stop_reason gives a reason.
     Returns the targets sent, which the caller passes back as prev."""

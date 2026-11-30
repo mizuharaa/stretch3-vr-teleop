@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 from lerobot.robots import Robot, RobotConfig
 
-from teleop.policy import ACTION_KEYS, OBS_KEYS, act, observation, open_backend
+from teleop.policy import ACTION_KEYS, OBS_KEYS, act, observation, open_backend, park
 from teleop.state import LIMITS
 
 SIZES = {"wrist": (270, 480), "head": (240, 424)}  # (h, w): Web Teleop's sizes, used by the sim and cameras.py
@@ -112,7 +112,7 @@ class Stretch(Robot):
         """Park the backend. Idempotent, and a no-op when connect never ran."""
         backend, self.backend = self.backend, None
         if backend is not None:
-            backend.stop()
+            park(backend, self.kind)
 
 
 def interrupt(*_) -> None:
@@ -168,9 +168,11 @@ def main() -> None:
     except KeyboardInterrupt:
         print("interrupted: parking")
     finally:
-        robot.disconnect()  # first, and also when RobotClient() raised after connect()
-        if client is not None:
-            client.stop()
+        try:
+            robot.disconnect()  # first, and also when RobotClient() raised after connect()
+        finally:
+            if client is not None:
+                client.stop()  # closes the gRPC channel even if parking raised
 
 
 if __name__ == "__main__":

@@ -180,6 +180,43 @@ def test_act_off_the_real_robot_skips_unwritten_stop_reason_with_a_warning():
     assert len(b.sent) == 1
 
 
+# --- park: stopping a sim that already shut itself down -------------------------------------------
+
+
+class GoneBackend(FakeBackend):
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+    def stop(self):
+        self.stops += 1
+        raise self.error
+
+
+@pytest.mark.parametrize("error", [ConnectionError("not running"), EOFError()])
+def test_park_tolerates_a_sim_that_already_stopped_itself(error):
+    b = GoneBackend(error)
+    policy.park(b, "sim")
+    assert b.stops == 1
+
+
+@pytest.mark.parametrize("kind", ["real", "fake"])
+def test_park_raises_the_same_error_off_the_sim(kind):
+    with pytest.raises(ConnectionError):
+        policy.park(GoneBackend(ConnectionError("not running")), kind)
+
+
+def test_park_raises_other_sim_errors():
+    with pytest.raises(RuntimeError):
+        policy.park(GoneBackend(RuntimeError("boom")), "sim")
+
+
+def test_park_stops_a_healthy_backend_once():
+    b = FakeBackend()
+    policy.park(b, "real")
+    assert b.stops == 1
+
+
 # --- TODO(daniel): limit_action -------------------------------------------------------------------
 # Every input below is inside the docstring's valid domain: keys from STATE_NAMES, finite targets,
 # now inside LIMITS, prev None or inside LIMITS and within MAX_LEAD of now, 0 < dt <= 0.1.
