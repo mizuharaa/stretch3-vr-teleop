@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from teleop.record import Recorder, action_row, state_row
-from tools.episodes import check_same, load, measured_hz, resample_indices, select
+from tools.episodes import check_same, frames, load, measured_hz, resample_indices, select
 
 NOW = {"lift": 0.5, "arm": 0.1, "wrist_yaw": 0.0, "wrist_pitch": 0.0, "gripper": 0.2}
 IMG = np.zeros((48, 64, 3), np.uint8)
@@ -119,3 +119,17 @@ def test_measured_hz():
 
 def test_select_follows_non_decreasing_indices():
     assert list(select(iter("abcde"), [0, 1, 1, 3, 4])) == ["a", "b", "b", "d", "e"]
+
+
+def test_resampled_frames_stay_with_their_rows(tmp_path):
+    """What the converter does per camera: frame k of the output is the frame of row idx[k], through a real MP4."""
+    rec = Recorder(str(tmp_path), 30)
+    rec.start()
+    t = np.cumsum([0.0] + [1 / 26, 1 / 40, 1 / 20, 1 / 26, 1 / 15, 1 / 26, 1 / 30, 1 / 26, 1 / 22])  # slow and fast ticks
+    for i, ti in enumerate(t):
+        rec.add(ti, state_row({**NOW, "lift": float(i)}), action_row({}, NOW, (0.0, 0.0)), {"wrist": np.full((48, 64, 3), 20 * i, np.uint8)})
+    ep = load(rec.save())
+    idx = resample_indices(ep["t"], 30)
+    assert len(set(idx)) < len(idx) and len(set(idx)) < len(t)  # some rows repeated and some dropped
+    picked = list(select(frames(ep["dir"] / "wrist.mp4"), idx))
+    assert [round(f.mean() / 20) for f in picked] == [int(ep["state"][i, 0]) for i in idx]
