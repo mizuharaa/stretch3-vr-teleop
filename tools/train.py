@@ -43,14 +43,19 @@ def parse(argv=None) -> argparse.Namespace:
     ap.add_argument("--amp", action="store_true", help="mixed precision, the second 12 GB fallback")
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--dry-run", action="store_true", help="print the command instead of running it")
-    return ap.parse_args(argv)
+    ap.add_argument("--policy-path", help="smolvla only: a local copy of smolvla_base (needed on Windows, see docs)")
+    args = ap.parse_args(argv)
+    if args.policy_path and args.preset != "smolvla":
+        ap.error("--policy-path is for smolvla; act trains from scratch")
+    return args
 
 
 def build_argv(preset: str, args: argparse.Namespace) -> list[str]:
     # lerobot's parser only reads --key=value as one token; '--key value' is silently ignored.
     p = PRESETS[preset]
     argv = ["uv", "run", "--no-project", "--python", "3.10", *CUDA_TORCH, "--with", p["lerobot"], "lerobot-train",
-            *p["args"],
+            *(f"--policy.path={args.policy_path}" if a.startswith("--policy.path=") and args.policy_path else a
+              for a in p["args"]),
             f"--dataset.repo_id={args.repo_id}",
             f"--dataset.root={args.dataset}",
             f"--output_dir=data/train/{args.name or preset}",

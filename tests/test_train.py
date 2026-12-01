@@ -69,3 +69,11 @@ def test_overrides(preset):
     argv = argv_for("--steps", "2", "--batch-size", "3", "--amp", "--device", "cpu", preset=preset)
     assert flag(argv, "--steps") == "2" and flag(argv, "--batch_size") == "3"
     assert flag(argv, "--policy.use_amp") == "true" and flag(argv, "--policy.device") == "cpu"
+
+
+def test_smolvla_base_can_be_a_local_folder():
+    # On Windows lerobot turns the hub id into lerobot\smolvla_base, which the hub rejects; a local copy avoids it.
+    argv = argv_for("--policy-path", "data/smolvla_base", preset="smolvla")
+    assert flag(argv, "--policy.path") == "data/smolvla_base"
+    with pytest.raises(SystemExit):
+        argv_for("--policy-path", "data/smolvla_base")
