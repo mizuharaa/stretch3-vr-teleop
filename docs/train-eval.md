@@ -12,8 +12,8 @@ Three tools, all run from the repo root:
 
 ACT is the baseline. It trains from scratch on our own feature names (`observation.state` 5,
 `action` 7, cameras `wrist` and `head`), needs no hub weights, and its smoke run below fits in a few GB.
-If ACT cannot learn a task from the demos, the problem is the data or the task, and a bigger model will
-not show that faster. SmolVLA comes second: it fine-tunes `lerobot/smolvla_base`, which needs camera
+If ACT cannot learn a task from the demos, look at the demos and the task setup before reaching for a
+bigger model; a bigger model is slower to train and will not make that problem easier to see. SmolVLA comes second: it fine-tunes `lerobot/smolvla_base`, which needs camera
 renames, a blank third camera and padding (below), more GPU memory, and a hub download.
 
 ## Commands
@@ -23,11 +23,14 @@ renames, a blank third camera and padding (below), more GPU memory, and a hub do
 uv run python -m tools.train act --dataset data/stretch3_demos --repo-id local/stretch3_demos --dry-run
 uv run python -m tools.train act --dataset data/stretch3_demos --repo-id local/stretch3_demos --name act_fetch
 uv run python -m tools.train smolvla --dataset data/stretch3_demos --repo-id local/stretch3_demos --name smolvla_fetch --batch-size 4 --amp
+# on Windows, with a local copy of the base (see problem 2 below):
+uv run python -m tools.train smolvla --dataset data/stretch3_demos --repo-id local/stretch3_demos --name smolvla_fetch --policy-path data/smolvla_base
 ```
 
 Flags: `--steps` (default 100000, lerobot's), `--batch-size` (default 8, lerobot's), `--name` (run folder
 `data/train/<name>`, default the preset name; lerobot refuses an existing folder), `--amp`, `--device`
-(default `cuda`), `--dry-run` (print, do not run).
+(default `cuda`), `--policy-path` (SmolVLA only: replaces `lerobot/smolvla_base` with a local folder),
+`--dry-run` (print, do not run).
 
 lerobot's parser only reads `--key=value` as one token; `--key value` is silently ignored. Every argument
 `build_argv` emits after `lerobot-train` is one `--key=value` token, and `tests/test_train.py` checks it.
@@ -52,21 +55,30 @@ mostly downloads). With `lerobot[smolvla]==0.4.4` it printed `torch 2.7.0+cu128 
 
 ## Two Windows problems found in lerobot 0.4.4
 
+**Status: training on this laptop is blocked until Daniel does one of the two fixes in problem 1.**
+No change in this repo can fix it; patching lerobot is ruled out.
+
 1. **Checkpoint symlink.** After saving a checkpoint, `lerobot/utils/train_utils.py:62` makes
    `checkpoints/last` a symlink. Without Windows Developer Mode (or admin) that raises
    `OSError: [WinError 1314] A required privilege is not held by the client: '000002' -> 'data\\train\\smoke_act\\checkpoints\\last'`.
    The checkpoint folder itself is written first and is complete, but the process exits 1, so a long run
    dies at its first checkpoint (`save_freq` 20000 by default). On this laptop Developer Mode is off
-   (`AllowDevelopmentWithoutDevLicense` is not set). Fix, outside this repo: turn on Developer Mode
-   (Settings, System, For developers), or train on Linux / WSL.
+   (`AllowDevelopmentWithoutDevLicense` is not set). Two ways out, both outside this repo:
+   - turn on Developer Mode (Settings, System, For developers), which lets a normal user make symlinks; or
+   - train under WSL or Linux, where symlinks need no privilege.
+
+   In the 2026-11-30 smoke run (numbers in "Measured" below) training reached 2/2 steps, checkpoint
+   `000002` was written, and peak GPU memory was 4676 MiB; then the process exited 1 here. After the fix,
+   re-run the smoke (How to verify, step 3) and the CUDA and parser checks in the same session.
 2. **Hub id becomes a Windows path.** `configs/train.py:88` stores `--policy.path` as a `Path`, so on
    Windows `lerobot/smolvla_base` becomes `lerobot\smolvla_base`. The config still loads (the parser
    check below passed), but the weights load goes through `hf_hub_download(repo_id=str(path))`, and
    `huggingface_hub.utils.validate_repo_id("lerobot\\smolvla_base")` raises `HFValidationError`
-   (measured). So SmolVLA training on Windows is expected to fail at "Creating policy". Not run. Workaround
-   to try: `hf download lerobot/smolvla_base --local-dir data/smolvla_base`, then run the `--dry-run`
-   command with `--policy.path=data/smolvla_base` (a local folder takes the `os.path.isdir` branch). On
-   Linux the preset should work as is.
+   (measured). So SmolVLA training on Windows is expected to fail at "Creating policy". Not run. Way
+   around it: `hf download lerobot/smolvla_base --local-dir data/smolvla_base`, then pass
+   `--policy-path data/smolvla_base` to `tools.train` (a local folder takes the `os.path.isdir` branch).
+   That path is untested: SmolVLA training has not been run with it. On Linux / WSL the hub id should work
+   as is. SmolVLA training on Windows still also hits problem 1.
 
 ## 12 GB GPU
 
@@ -174,7 +186,12 @@ honest error bars. The training loop stays lerobot's; the DAgger loop is Daniel'
 
 ### Measured (2026-11-30)
 
-- Tests: 48 passed, 6 xfailed (27 passed on the base branch).
+- Tests: 51 passed, 6 xfailed (27 passed on the base branch). Re-measured after the `--policy-path` and
+  overlapping-log fixes.
+
+The numbers below are from the 2026-11-30 run, before those two fixes; they were not re-run because the
+symlink blocker would stop the smoke in the same place.
+
 - CUDA: `torch 2.7.0+cu128`, `torch.cuda.is_available()` True, in both env prefixes.
 - Parser check (installed lerobot 0.4.4 parser and `TrainPipelineConfig.validate()`, no training):
   act resolved `policy.type act`, no pretrained path, `chunk_size` 100; smolvla resolved
