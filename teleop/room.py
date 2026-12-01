@@ -38,9 +38,10 @@ FLOOR_Z = 0.0
 # --- checker thresholds (choices, not measurements) ------------------------------------------------
 CLEAR_M = 0.05  # fetch: item bottom this far above the cart top
 GRASP_M = 0.05  # item centre this close to the grasp centre counts as held
-# Gripper reading (our -0.376..0.56 range) below which it is closed on something. A probe with gravity off
-# read 0.53 open, -0.056 closed on the 6 cm item and -0.24 closed on nothing (2026-11-30).
+# Gripper reading (our -0.376..0.56 range) strictly between these two = closed on something. A probe with
+# gravity off read 0.53 open, -0.056 closed on the 6 cm item and -0.24 closed on nothing (2026-11-30).
 OPEN_MIN = 0.2
+EMPTY_MAX = -0.15
 EDGE_M = 0.03  # deliver: item centre at least this far inside the table-top edges
 Z_TOL = 0.01  # deliver: item bottom within this of the table top
 REST_V = 0.02  # deliver: item speed below this, m/s
@@ -73,7 +74,9 @@ TASKS = {
 
 def fetch_ok(item, half_h, grasp, opening, cart_top=CART_TOP) -> bool:
     """Item lifted clear of the cart, at the grasp centre, gripper closed on it."""
-    return bool(item[2] - half_h >= cart_top + CLEAR_M and math.dist(item, grasp) <= GRASP_M and opening < OPEN_MIN)
+    return bool(
+        item[2] - half_h >= cart_top + CLEAR_M and math.dist(item, grasp) <= GRASP_M and EMPTY_MAX < opening < OPEN_MIN
+    )
 
 
 def deliver_ok(item, half_h, speed, grasp, table_top=TABLE_TOP, rect=TABLE_RECT) -> bool:
@@ -90,7 +93,9 @@ def deliver_ok(item, half_h, speed, grasp, table_top=TABLE_TOP, rect=TABLE_RECT)
 
 def floor_ok(item, half_h, grasp, opening, floor=FLOOR_Z) -> bool:
     """Item lifted off the floor, at the grasp centre, gripper closed on it."""
-    return bool(item[2] - half_h >= floor + LIFT_M and math.dist(item, grasp) <= GRASP_M and opening < OPEN_MIN)
+    return bool(
+        item[2] - half_h >= floor + LIFT_M and math.dist(item, grasp) <= GRASP_M and EMPTY_MAX < opening < OPEN_MIN
+    )
 
 
 def _box(parent, name, box, rgba):

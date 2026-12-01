@@ -13,6 +13,7 @@ from teleop.room import (
     CART_TOP,
     CLEAR_M,
     EDGE_M,
+    EMPTY_MAX,
     GRASP_M,
     HOLD_S,
     ITEM_HALF_H,
@@ -51,6 +52,7 @@ def test_fetch_false_cases():
     assert not fetch_ok(resting, H, resting, OPEN_MIN - 0.1)  # near the grasp centre but not lifted
     assert not fetch_ok(lifted, H, lifted + [0, 0, GRASP_M + 0.01], OPEN_MIN - 0.1)  # lifted, far from the grasp
     assert not fetch_ok(lifted, H, lifted, OPEN_MIN + 0.1)  # gripper open: not holding it
+    assert not fetch_ok(lifted, H, lifted + [0.046, 0, 0], EMPTY_MAX - 0.09)  # closed on nothing (-0.24)
 
 
 def test_floor_true_and_false():
@@ -62,6 +64,8 @@ def test_floor_true_and_false():
     # Resting on the bed (top 0.55) beside an open gripper (0.53): lifted and near, but not held.
     on_bed = np.array([1.5, -0.65, 0.55 + H])
     assert not floor_ok(on_bed, H, on_bed, 0.53)
+    # ...nor beside a gripper closed on nothing (-0.24), 4.6 cm away: the case Codex reproduced in physics.
+    assert not floor_ok(on_bed, H, on_bed + [0.046, 0, 0], -0.24)
 
 
 def test_deliver_true_when_resting_on_table_and_released():
