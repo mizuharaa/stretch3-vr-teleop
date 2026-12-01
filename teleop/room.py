@@ -38,8 +38,10 @@ FLOOR_Z = 0.0
 # --- checker thresholds (choices, not measurements) ------------------------------------------------
 CLEAR_M = 0.05  # fetch: item bottom this far above the cart top
 GRASP_M = 0.05  # item centre this close to the grasp centre counts as held
-# Gripper reading (our -0.376..0.56 range) strictly between these two = closed on something. A probe with
-# gravity off read 0.53 open, -0.056 closed on the 6 cm item and -0.24 closed on nothing (2026-11-30).
+# Gripper (our -0.376..0.56 range): held = commanded below EMPTY_MAX but reading strictly between the two,
+# i.e. told to shut and kept open by the item. A probe with gravity off read 0.53 open, -0.056 closed on the
+# 6 cm item and -0.24 closed on nothing (2026-11-30). The home pose reads and commands -0.064, inside the
+# band, so the reading alone cannot tell "holding it" from "never closed"; the command can.
 OPEN_MIN = 0.2
 EMPTY_MAX = -0.15
 EDGE_M = 0.03  # deliver: item centre at least this far inside the table-top edges
@@ -73,10 +75,16 @@ TASKS = {
 }
 
 
-def fetch_ok(item, half_h, grasp, opening, cart_top=CART_TOP) -> bool:
-    """Item lifted clear of the cart, at the grasp centre, gripper closed on it."""
+def _closed_on_something(opening, command) -> bool:
+    return command < EMPTY_MAX < opening < OPEN_MIN
+
+
+def fetch_ok(item, half_h, grasp, opening, command, cart_top=CART_TOP) -> bool:
+    """Item lifted clear of the cart, at the grasp centre, gripper commanded shut and held open by it."""
     return bool(
-        item[2] - half_h >= cart_top + CLEAR_M and math.dist(item, grasp) <= GRASP_M and EMPTY_MAX < opening < OPEN_MIN
+        item[2] - half_h >= cart_top + CLEAR_M
+        and math.dist(item, grasp) <= GRASP_M
+        and _closed_on_something(opening, command)
     )
 
 
@@ -92,10 +100,12 @@ def deliver_ok(item, half_h, speed, grasp, table_top=TABLE_TOP, rect=TABLE_RECT)
     )
 
 
-def floor_ok(item, half_h, grasp, opening, floor=FLOOR_Z) -> bool:
-    """Item lifted off the floor, at the grasp centre, gripper closed on it."""
+def floor_ok(item, half_h, grasp, opening, command, floor=FLOOR_Z) -> bool:
+    """Item lifted off the floor, at the grasp centre, gripper commanded shut and held open by it."""
     return bool(
-        item[2] - half_h >= floor + LIFT_M and math.dist(item, grasp) <= GRASP_M and EMPTY_MAX < opening < OPEN_MIN
+        item[2] - half_h >= floor + LIFT_M
+        and math.dist(item, grasp) <= GRASP_M
+        and _closed_on_something(opening, command)
     )
 
 
@@ -131,6 +141,13 @@ def build(task: str, seed: int | None = None, start: int = 0) -> mujoco.MjModel:
         rgba=[0.2, 0.4, 0.85, 1],
     )
     return spec.compile()
+
+
+def _to_ours(sim_gripper: float) -> float:
+    """Sim gripper units (ctrl or joint length) to our range, as MujocoServer.pull_status maps them."""
+    return utils.map_between_ranges(
+        sim_gripper, config.robot_settings["sim_gripper_min_max"], config.robot_settings["gripper_min_max"]
+    )
 
 
 def _home_key(model: mujoco.MjModel):
@@ -179,9 +196,7 @@ class RoomSim:
 
     def positions(self) -> dict[str, float]:
         out = {j: float(self.data.actuator(j).length[0]) for j in LIMITS}
-        out["gripper"] = utils.map_between_ranges(
-            out["gripper"], config.robot_settings["sim_gripper_min_max"], config.robot_settings["gripper_min_max"]
-        )
+        out["gripper"] = _to_ours(out["gripper"])
         return out
 
     def images(self) -> dict:
@@ -224,12 +239,13 @@ class RoomSim:
     def _ok(self) -> bool:
         p = self.poses()
         item, grasp = p["item"][:3], p["grasp"]
-        if self.task == "fetch":
-            return fetch_ok(item, ITEM_HALF_H, grasp, self.positions()["gripper"])
         if self.task == "deliver":
             speed = float(np.linalg.norm(self.data.qvel[self.item_dof : self.item_dof + 3]))
             return deliver_ok(item, ITEM_HALF_H, speed, grasp)
-        return floor_ok(item, ITEM_HALF_H, grasp, self.positions()["gripper"])
+        grip = self.data.actuator("gripper")
+        opening, command = _to_ours(float(grip.length[0])), _to_ours(float(grip.ctrl[0]))
+        ok = fetch_ok if self.task == "fetch" else floor_ok
+        return ok(item, ITEM_HALF_H, grasp, opening, command)
 
     def stop(self) -> None:
         self.data.ctrl[:2] = 0.0  # wheels

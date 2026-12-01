@@ -36,6 +36,8 @@ H = ITEM_HALF_H
 X0, X1, Y0, Y1 = TABLE_RECT
 ON_TABLE = np.array([(X0 + X1) / 2, (Y0 + Y1) / 2, TABLE_TOP + H])  # centre of the table top, resting
 HOLD_TICKS = round(HOLD_S * RoomSim.CONTROL_HZ)
+SHUT = -0.376  # gripper command fully closed, our range
+HOME = -0.064  # gripper reading and command at the home pose (sim ctrl 0)
 
 
 # --- checkers on plain numbers -------------------------------------------------------------------------
@@ -43,29 +45,32 @@ HOLD_TICKS = round(HOLD_S * RoomSim.CONTROL_HZ)
 
 def test_fetch_true_when_lifted_held_and_closed():
     item = np.array([0.0, -0.7, CART_TOP + CLEAR_M + H + 0.01])
-    assert fetch_ok(item, H, item + [0, 0, 0.01], OPEN_MIN - 0.1)
+    assert fetch_ok(item, H, item + [0, 0, 0.01], OPEN_MIN - 0.1, SHUT)
 
 
 def test_fetch_false_cases():
     lifted = np.array([0.0, -0.7, CART_TOP + CLEAR_M + H + 0.01])
     resting = np.array([0.0, -0.7, CART_TOP + H])
-    assert not fetch_ok(resting, H, resting, OPEN_MIN - 0.1)  # near the grasp centre but not lifted
-    assert not fetch_ok(lifted, H, lifted + [0, 0, GRASP_M + 0.01], OPEN_MIN - 0.1)  # lifted, far from the grasp
-    assert not fetch_ok(lifted, H, lifted, OPEN_MIN + 0.1)  # gripper open: not holding it
-    assert not fetch_ok(lifted, H, lifted + [0.046, 0, 0], EMPTY_MAX - 0.09)  # closed on nothing (-0.24)
+    assert not fetch_ok(resting, H, resting, OPEN_MIN - 0.1, SHUT)  # near the grasp centre but not lifted
+    assert not fetch_ok(lifted, H, lifted + [0, 0, GRASP_M + 0.01], OPEN_MIN - 0.1, SHUT)  # lifted, far from the grasp
+    assert not fetch_ok(lifted, H, lifted, OPEN_MIN + 0.1, SHUT)  # gripper open: not holding it
+    assert not fetch_ok(lifted, H, lifted + [0.046, 0, 0], EMPTY_MAX - 0.09, SHUT)  # closed on nothing (-0.24)
+    assert not fetch_ok(lifted, H, lifted, HOME, HOME)  # home gripper: reads like a grasp but never closed
 
 
 def test_floor_true_and_false():
     lifted = np.array([1.5, -0.65, LIFT_M + H + 0.01])
     on_floor = np.array([1.5, -0.65, H])
-    assert floor_ok(lifted, H, lifted, OPEN_MIN - 0.1)
-    assert not floor_ok(on_floor, H, on_floor, OPEN_MIN - 0.1)  # near the grasp centre but not lifted
-    assert not floor_ok(lifted, H, lifted + [GRASP_M + 0.01, 0, 0], OPEN_MIN - 0.1)  # lifted, far from the grasp
+    assert floor_ok(lifted, H, lifted, OPEN_MIN - 0.1, SHUT)
+    assert not floor_ok(on_floor, H, on_floor, OPEN_MIN - 0.1, SHUT)  # near the grasp centre but not lifted
+    assert not floor_ok(lifted, H, lifted + [GRASP_M + 0.01, 0, 0], OPEN_MIN - 0.1, SHUT)  # lifted, far from the grasp
     # Resting on the bed (top 0.55) beside an open gripper (0.53): lifted and near, but not held.
     on_bed = np.array([1.5, -0.65, 0.55 + H])
-    assert not floor_ok(on_bed, H, on_bed, 0.53)
+    assert not floor_ok(on_bed, H, on_bed, 0.53, 0.53)
     # ...nor beside a gripper closed on nothing (-0.24), 4.6 cm away: the case Codex reproduced in physics.
-    assert not floor_ok(on_bed, H, on_bed + [0.046, 0, 0], -0.24)
+    assert not floor_ok(on_bed, H, on_bed + [0.046, 0, 0], -0.24, SHUT)
+    # ...nor beside a home-pose gripper (reads -0.064, near "closed on the bottle"): Codex's round-3 case.
+    assert not floor_ok(on_bed, H, on_bed + [0.046, 0, 0], HOME, HOME)
 
 
 def test_deliver_true_when_resting_on_table_and_released():
@@ -189,6 +194,40 @@ def test_deliver_falling_past_the_table_never_succeeds(sims):
         sim.send(Command())
         assert not sim.success()
     assert sim.poses()["item"][2] < TABLE_TOP  # it really fell past
+
+
+@pytest.mark.parametrize("dy", [0.046, -0.046])
+def test_floor_bottle_on_bed_beside_home_gripper_never_succeeds(sims, dy):
+    # Codex's round-3 repro: the home gripper reads -0.064, inside the "closed on something" band.
+    sim = sims["floor"]
+    sim.reset()
+    reach = Command({"lift": 0.50, "arm": 0.45})  # gripper left at home: never commanded shut
+    for _ in range(60):
+        sim.send(reach)
+    g = sim.poses()["grasp"]
+    _put_item(sim, [g[0], g[1] + dy, 0.55 + H])  # on the bed (top 0.55), 4.6 cm from the grasp centre
+    for _ in range(2 * HOLD_TICKS):
+        sim.send(reach)
+        assert not sim.success()
+    assert np.linalg.norm(sim.poses()["item"][:3] - sim.poses()["grasp"]) <= GRASP_M  # still near: only the grip fails
+
+
+def test_floor_real_grasp_and_lift_succeeds(sims):
+    # The bottle is placed between open fingers on the bed; closing and lifting are physics.
+    sim = sims["floor"]
+    sim.reset()
+    for _ in range(60):
+        sim.send(Command({"lift": 0.50, "arm": 0.45, "gripper": 0.56}))
+    g = sim.poses()["grasp"]
+    _put_item(sim, [g[0], g[1], 0.55 + H])
+    for _ in range(15):
+        sim.send(Command({"gripper": 0.56}))
+    for _ in range(30):
+        sim.send(Command({"gripper": SHUT}))
+    for _ in range(45):
+        sim.send(Command({"lift": 0.62, "gripper": SHUT}))
+    assert sim.poses()["item"][2] - H > 0.55 + 0.05  # off the bed, in the gripper
+    assert sim.success()
 
 
 def test_lift_target_moves_lift_and_base_velocity_moves_base(sims):
