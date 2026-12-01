@@ -63,7 +63,9 @@ t_us,led,photo
 ```
 
 `t_us` is the microcontroller's microsecond clock, `led` the LED drive level, `photo` the raw
-photodiode reading. Sample at 1 kHz or faster.
+photodiode reading. Sample at 1 kHz or faster. `t_us` must strictly increase and every cell must be
+a finite number: the tool stops with the line number otherwise. A 32-bit `micros()` counter wraps
+after 2^32 us (about 71.6 min of uptime), so reset the logger or keep each run shorter than that.
 
 The headset display lights each frame only briefly, so the photodiode sees a pulse train, not a
 clean step. The tool takes the first pulse after each LED edge and skips the rest. Before trusting a

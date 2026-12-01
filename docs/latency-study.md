@@ -12,7 +12,7 @@ data and none of it is a result.
 - `tools/pilot.py`: `schedule` (two-condition AB/BA order, seeded), `sus`, `tlx` scoring.
 - `docs/latency.md`: method, parts, placement, resolution, empty baseline log.
 - `docs/pilot-protocol.md`: within-subjects protocol draft, analysis plan, stop rules, IRB outline.
-- `tests/test_latency.py` (16 tests), `tests/test_pilot.py` (11 tests).
+- `tests/test_latency.py` (20 tests), `tests/test_pilot.py` (11 tests).
 
 ## Decisions
 
@@ -28,6 +28,10 @@ data and none of it is a result.
   requires `--photo-min-swing`: a photodiode swing at or below it gives no edges and every flash
   is `unpaired`. It is required, not defaulted, because its units are the logger's raw ADC counts. The headset's pulsed display gives a pulse train; the first pulse after an
   LED edge is the one that counts, the rest are skipped by the matcher.
+- Every cell must be a finite number (`float()` alone takes `nan` and `inf`; one `nan` photodiode
+  sample made min/max `nan`, so no edges and every flash read `unpaired`). In `photodiode`, `t_us`
+  must strictly increase, so a wrapped 32-bit `micros()` or a repeated sample stops with the line
+  number instead of reading as a run of unpaired flashes.
 - In `pairs`, a blank headset cell counts as `dropped` (the event never showed in the headset), and a
   negative difference stops with the line number.
 - The timer variant (B1) writes the value seen in the headset as `source` and the live value as
@@ -64,18 +68,21 @@ uv run python -m tools.pilot schedule --participants 12 --conditions vr web pad 
 
 ## What was measured in this run (synthetic checks only)
 
-Synthetic files were generated into `data/` (git-ignored) by a throwaway script: 1 kHz logs, LED on
+Synthetic files were generated into `data/` (git-ignored) by a throwaway script, not committed: 1 kHz logs, LED on
 for 100 ms, photodiode 120 low / 850 high plus Gaussian noise (sigma 25), synthesised delay 87.3 ms.
 
 | check | output |
 |---|---|
-| `uv run pytest -q` | 54 passed (27 before this lane) |
+| `uv run pytest -q` | 58 passed (27 before this lane) |
 | photodiode, 30 flashes at random 1.2-1.8 s gaps, window 1000 ms, `--photo-min-swing 350` (all photodiode rows) | n 30, median 87.0 ms (synthesised 87.3, sample period 1.000 ms), unpaired 0, ambiguous 0 |
 | photodiode, 30 flashes 400 ms apart, no edge removed | n 30, median 88.0 ms, unpaired 0, ambiguous 0 |
 | same, photodiode edge of flash 11 removed, window 1000 ms | n 28, median 88.0 ms (unchanged), unpaired 0, ambiguous 2 (flash 11 and flash 12 share one edge) |
 | same file, `--window-ms 300` (window shorter than the spacing) | n 29, median 88.0 ms, unpaired 1, ambiguous 0 |
 | same LED column, photodiode replaced by 120 plus noise (sigma 25), a dead video path | n 0, unpaired 30, ambiguous 0 |
-| same dead-path file, `--photo-min-swing 0` (guard off) | n 30, median 4.5 ms, min 1.0, max 24.0: noise read as latency, which is what the guard is for |
+| same dead-path file, `--photo-min-swing 0` (guard off) | n 30, median 5.5 ms, min 1.0, max 20.0: noise read as latency, which is what the guard is for |
+| 8 flashes 1500 ms apart, 80 ms delay, `t_us` wrapping past 2^32 between flash 3's LED and photodiode edges | before the fix: n 2, median 80.0 ms, unpaired 6, exit 0. After: exit 1, "line 3242: t_us does not increase (clock wrapped or sample repeated)" |
+| 3 flashes, one photodiode cell `nan` | exit 1, "line 52: not a finite number: 'nan'" |
+| pairs, headset cell `nan` | exit 1, "line 3: not a finite number: 'nan'" |
 | `photodiode` without `--photo-min-swing` | exit 2, "the following arguments are required: --photo-min-swing" |
 | pairs, 20 rows, `--unit ms`, synthesised 87 ms | n 20, median 87.0 ms, dropped 0, resolution 4.167 ms |
 | pairs, 20 rows, `--unit frames --fps 240`, synthesised 21 frames | n 20, median 87.5 ms (21 x 1000/240), dropped 0, resolution 4.167 ms (one frame = 1000/240 ms) |
