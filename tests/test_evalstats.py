@@ -52,6 +52,13 @@ def test_read_trials_expands_a_glob_pattern(tmp_path):
     assert len(read_trials([str(tmp_path / "*.jsonl")])) == 5
 
 
+def test_read_trials_reads_a_file_once_when_inputs_overlap(tmp_path):
+    # A glob plus a file it already matches would count those trials twice and narrow the interval.
+    write_log(tmp_path / "a.jsonl", runs("act", "fetch", "sim", 1, 2))
+    write_log(tmp_path / "b.jsonl", runs("act", "fetch", "real", 1, 3))
+    assert len(read_trials([str(tmp_path / "*.jsonl"), tmp_path / "a.jsonl", f"{tmp_path}/b.jsonl"])) == 5
+
+
 def test_summarize_prints_counts_and_interval(tmp_path, capsys):
     log = write_log(tmp_path / "t.jsonl", runs("act", "fetch", "sim", 3, 4) + runs("act", "fetch", "real", 1, 2))
     main(["summarize", str(log)])
