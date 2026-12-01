@@ -118,6 +118,17 @@ def test_start_picks_a_robot_pose():
 # --- RoomSim -------------------------------------------------------------------------------------------
 
 
+def test_reset_starts_at_the_home_pose_at_time_zero(sims):
+    for task, sim in sims.items():
+        for _ in range(10):
+            sim.send(Command({"lift": 0.3, "arm": 0.3}))
+        sim.reset()
+        p = sim.positions()
+        assert p["lift"] == pytest.approx(sim.data.actuator("lift").ctrl[0], abs=0.02), task  # home target 0.6
+        assert p["arm"] == pytest.approx(sim.data.actuator("arm").ctrl[0], abs=0.02), task
+        assert sim.sim_time == 0.0 and sim.ticks == 0 and not sim.success(), task
+
+
 def test_thirty_sends_are_one_second(sims):
     sim = sims["fetch"]
     sim.reset()

@@ -48,6 +48,7 @@ REST_V = 0.02  # deliver: item speed below this, m/s
 RELEASE_M = 0.10  # deliver: grasp centre farther than this from the item (let go)
 LIFT_M = 0.10  # floor: item bottom this far above the floor
 HOLD_S = 1.0  # success() needs the check true on every tick for this long (sim seconds)
+SETTLE_S = 2.0  # reset() steps this long toward the home pose before the clock starts; lift reads 0.588 after
 
 ITEM_JITTER_M = 0.02  # seed moves the item up to this far in x and y
 # Robot start offsets from each task's parking spot: (dx, dy, dyaw). +dy moves away from the furniture.
@@ -163,10 +164,13 @@ class RoomSim:
         self.reset()
 
     def reset(self) -> None:
-        """Back to the start: robot at the home pose targets, item where build() put it, sim time 0."""
-        mujoco.mj_resetData(self.model, self.data)  # qpos0 holds the start base pose and item pose
-        self.data.ctrl[:] = _home_key(self.model).ctrl  # the home key's qpos would move the base to the origin
-        mujoco.mj_forward(self.model, self.data)
+        """Back to the start: robot settled at the home pose, item where build() put it, sim time 0."""
+        m, d = self.model, self.data
+        mujoco.mj_resetData(m, d)  # qpos0 holds the start base pose and item pose
+        d.ctrl[:] = _home_key(m).ctrl  # the key's qpos leaves every robot joint at 0; its ctrl is home
+        while d.time < SETTLE_S:  # drive there, as the child-process simulator's home() does, off the clock
+            mujoco.mj_step(m, d)
+        d.time = 0.0
         self.ticks, self._held = 0, 0
 
     @property
