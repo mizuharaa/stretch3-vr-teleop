@@ -13,6 +13,7 @@ showed up in the headset (dropped).
 
 import argparse
 import csv
+import math
 
 import numpy as np
 
@@ -86,9 +87,12 @@ def rows(path, header):
 
 def number(cell, line):
     try:
-        return float(cell)
+        v = float(cell)
     except ValueError:
-        raise ValueError(f"line {line}: not a number: {cell!r}") from None
+        v = math.nan
+    if not math.isfinite(v):  # float() takes 'nan' and 'inf'; one nan makes min/max nan and hides every edge
+        raise ValueError(f"line {line}: not a finite number: {cell!r}")
+    return v
 
 
 def read_photodiode(path):

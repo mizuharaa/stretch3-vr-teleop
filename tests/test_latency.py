@@ -120,3 +120,13 @@ def test_photodiode_log_with_bad_row_raises_with_line_number(tmp_path):
     p = write(tmp_path, "t_us,led,photo\n0,0,100\n1000,x,100\n")
     with pytest.raises(SystemExit, match="line 3"):
         main(["photodiode", str(p), "--photo-min-swing", "300"])
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "-inf"])
+def test_non_finite_cells_raise_with_line_number(tmp_path, bad):
+    p = write(tmp_path, f"t_us,led,photo\n0,0,100\n1000,0,{bad}\n")
+    with pytest.raises(SystemExit, match="line 3"):
+        main(["photodiode", str(p), "--photo-min-swing", "300"])
+    p = write(tmp_path, f"source,headset\n1000,1087\n2000,{bad}\n")
+    with pytest.raises(ValueError, match="line 3"):
+        read_pairs(p, "ms", 240)
