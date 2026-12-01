@@ -68,12 +68,19 @@ It decodes no dataset frame; decoding the dataset was proven with the LeRobot pr
 `replay` sends action row i at the absolute deadline `start + (t[i] - t[0])` (a late tick goes out
 at once and is not carried into the next sleep), and reads joint positions just before each send,
 the same point `teleop.run` sampled the recorded state. It prints per-joint max and mean
-`|replayed - recorded|`. The sim starts from its default pose with its own physics clock, so these
-numbers show how far open-loop replay drifts; they are not a reproduction error.
+`|replayed - recorded|`.
+
+Before the first row, `settle` drives the joints to the first recorded state (base still),
+re-sending that target every 0.1 s because the sim's startup home keyframe can overwrite a single
+send, and starts the replay once every joint is within 0.01 of it (m for lift/arm, rad otherwise).
+If any joint is still off after 20 s it raises and names those joints. That fixes the start pose
+only: the sim keeps its own physics clock and the rest of its state, so these numbers show how far
+open-loop replay drifts; they are not a reproduction error.
 
 ## Measured (2026-11-30, this laptop)
 
-Tests: `uv run pytest -q` -> 58 passed (27 before this lane).
+Tests: `uv run pytest -q` -> 60 passed (27 before this lane), measured in the same session as the
+replay runs below.
 
 Conversion of two synthetic episodes written by `Recorder` with jittered ~26 Hz timestamps starting
 at t = 5000 s (scratch script, not committed), lerobot 0.4.4, exit 0:
@@ -112,17 +119,21 @@ the synthetic frames are flat grey, so the mean shows which source frame was dec
 
 Sim replay: one headless episode recorded with `SimRobot(headless=True, cameras=True)` +
 `Recorder` (scratch script), 3 s, lift target ramped up 0.1 m over 2 s: 78 rows at 25.8 Hz,
-recorded lift 0.5633 -> 0.6199 m. `uv run python -m tools.replay <ep> --headless`, exit 0:
+recorded lift 0.5633 -> 0.6199 m. `uv run python -m tools.replay <ep> --headless` with the
+current `settle` + `replay`, run twice back to back, both exit 0:
 
 ```
 replay diagnostics (|replayed - recorded| position, m for lift/arm, rad otherwise)
-  open-loop replay: this does not reproduce the original simulator state or physics clock
-  lift         max 0.0162  mean 0.0101
-  arm          max 0.0017  mean 0.0005
-  wrist_yaw    max 0.0030  mean 0.0008
-  wrist_pitch  max 0.0049  mean 0.0043
-  gripper      max 0.0005  mean 0.0004
+                run 1                     run 2
+  lift         max 0.0164  mean 0.0094   max 0.0159  mean 0.0094
+  arm          max 0.0012  mean 0.0005   max 0.0012  mean 0.0005
+  wrist_yaw    max 0.0033  mean 0.0008   max 0.0035  mean 0.0009
+  wrist_pitch  max 0.0049  mean 0.0045   max 0.0049  mean 0.0046
+  gripper      max 0.0006  mean 0.0003   max 0.0007  mean 0.0003
 ```
+
+Run 1 also printed stretch_mujoco's own warning `Timeout: Joint lift is still moving after 5.0.`
+during sim startup; `settle` still converged and the run finished normally. Run 2 did not print it.
 
 A sim script on Windows needs `if __name__ == "__main__":`: `SimRobot` starts MuJoCo in a spawned
 process, and without the guard the child re-runs the script and fails with a `freeze_support` error.
@@ -135,7 +146,8 @@ process, and without the guard the child re-runs the script and fails with a `fr
   rows in / frames out / repeated / dropped per episode. lerobot is imported inside `main()`.
   The old ">10% off" warning is gone; resampling replaces it.
 - `tools/check_dataset.py` (new): metadata checker, one line per failure, exit 1 on any.
-- `tools/replay.py` (new): open-loop replay into `SimRobot` with drift diagnostics.
+- `tools/replay.py` (new): settles the sim to the recorded start pose, then open-loop replay into
+  `SimRobot` with drift diagnostics.
 - Tests: `test_episodes.py`, `test_check_dataset.py`, `test_replay.py`, fixture from a real run.
 
 ## Why
@@ -158,5 +170,5 @@ the wrong speed. The checker and replay give two cheap ways to catch a bad datas
    cannot be interpolated honestly, and the same index must pick the frame and the row.)
 2. Your sim demos are resampled on wall-clock time. When does that differ from physics time, and
    what would you change to resample on sim time instead?
-3. Replay drifts about 1.6 cm at most on the lift. Is that a bug in replay or in the recording, and how
+3. Replay drifts up to 1.6 cm on the lift (max 0.0164 and 0.0159 m over two runs, mean 0.0094 m). Is that a bug in replay or in the recording, and how
    would you tell the difference?
