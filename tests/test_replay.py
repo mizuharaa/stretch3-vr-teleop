@@ -3,7 +3,7 @@ import pytest
 
 from teleop.record import ACTION_NAMES, STATE_NAMES
 from teleop.state import Command
-from tools.replay import commands, diagnostics, replay
+from tools.replay import commands, diagnostics, replay, settle
 
 T0 = 98765.4321  # time.monotonic() values are large
 
@@ -73,3 +73,42 @@ def test_diagnostics_report_a_known_offset():
     stats = diagnostics(d, got)
     assert stats["lift"] == pytest.approx((0.25, 0.15))  # (max, mean) absolute difference
     assert stats["arm"] == pytest.approx((0.25, 0.25))
+
+
+class Servo(Fake):
+    """Fake robot that ignores its first send (the sim's startup home keyframe overwrites it), then moves
+    each joint 0.1 per send toward the target; joints in `stuck` never move."""
+
+    def __init__(self, stuck=()):
+        super().__init__()
+        self.pos, self.stuck, self.sends = {j: 0.0 for j in STATE_NAMES}, stuck, []
+
+    def positions(self):
+        return dict(self.pos)
+
+    def send(self, cmd):
+        self.sends.append(cmd)
+        if len(self.sends) == 1:
+            return
+        for j, v in cmd.targets.items():
+            if j not in self.stuck:
+                self.pos[j] += max(-0.1, min(0.1, v - self.pos[j]))
+
+
+def test_settle_drives_to_the_first_recorded_state_with_the_base_still():
+    d = data([T0, T0 + 0.03])
+    d["state"][0] = [0.3, 0.05, 0.0, -0.1, 0.0]
+    d["action"][0, 5:] = [0.2, 0.3]  # a moving base in the first action row must not leak into settle
+    robot = Servo()
+    settle(robot, d, clock=robot.clock, sleep=robot.sleep)
+    assert robot.pos == pytest.approx(dict(zip(STATE_NAMES, d["state"][0])), abs=1e-6)
+    assert len(robot.sends) == 4  # the ignored first send is repeated until the 0.3 m lift arrives
+    assert all(c == Command(dict(zip(STATE_NAMES, map(float, d["state"][0])))) for c in robot.sends)
+
+
+def test_settle_times_out_naming_the_joint_that_did_not_arrive():
+    d = data([T0, T0 + 0.03])
+    d["state"][0, 0] = 0.3
+    robot = Servo(stuck=("lift",))
+    with pytest.raises(RuntimeError, match="lift"):
+        settle(robot, d, clock=robot.clock, sleep=robot.sleep, timeout=1.0)
