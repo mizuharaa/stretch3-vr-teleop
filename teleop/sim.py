@@ -19,9 +19,9 @@ CAMERAS = {StretchCameras.cam_d405_rgb: "wrist", StretchCameras.cam_d435i_rgb: "
 
 
 class SimRobot:
-    def __init__(self, headless: bool = False, cameras: bool = False) -> None:
+    def __init__(self, headless: bool = False, cameras: bool = False, model=None) -> None:
         self.cameras = cameras
-        self.sim = StretchMujocoSimulator(cameras_to_use=list(CAMERAS) if cameras else [])
+        self.sim = StretchMujocoSimulator(model=model, cameras_to_use=list(CAMERAS) if cameras else [])
         self.sim.start(headless=headless)
         deadline = time.monotonic() + 20.0
         while cameras and len(self.images()) < len(CAMERAS):  # first render takes a moment
