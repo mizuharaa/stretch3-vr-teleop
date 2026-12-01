@@ -122,6 +122,16 @@ def test_photodiode_log_with_bad_row_raises_with_line_number(tmp_path):
         main(["photodiode", str(p), "--photo-min-swing", "300"])
 
 
+def test_photodiode_log_whose_clock_wraps_or_repeats_raises_with_line_number(tmp_path):
+    # a 32-bit micros() counter wraps every 2^32 us; a wrapped log must not read as unpaired flashes
+    p = write(tmp_path, "t_us,led,photo\n4294966000,0,100\n4294967000,1,100\n704,1,800\n")
+    with pytest.raises(SystemExit, match="line 4"):
+        main(["photodiode", str(p), "--photo-min-swing", "300"])
+    p = write(tmp_path, "t_us,led,photo\n0,0,100\n1000,1,100\n1000,1,800\n")
+    with pytest.raises(SystemExit, match="line 4"):
+        main(["photodiode", str(p), "--photo-min-swing", "300"])
+
+
 @pytest.mark.parametrize("bad", ["nan", "inf", "-inf"])
 def test_non_finite_cells_raise_with_line_number(tmp_path, bad):
     p = write(tmp_path, f"t_us,led,photo\n0,0,100\n1000,0,{bad}\n")

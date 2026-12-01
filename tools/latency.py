@@ -96,10 +96,17 @@ def number(cell, line):
 
 
 def read_photodiode(path):
-    """Returns t (ms), led, photo as arrays."""
-    data = np.array([[number(c, n) for c in cells] for n, cells in rows(path, ["t_us", "led", "photo"])])
+    """Returns t (ms), led, photo as arrays. t_us must strictly increase (a wrapped micros() stops here)."""
+    lines, data = [], []
+    for n, cells in rows(path, ["t_us", "led", "photo"]):
+        lines.append(n)
+        data.append([number(c, n) for c in cells])
+    data = np.array(data)
     if len(data) < 2:
         raise ValueError("need at least 2 samples")
+    back = np.flatnonzero(np.diff(data[:, 0]) <= 0)
+    if back.size:
+        raise ValueError(f"line {lines[back[0] + 1]}: t_us does not increase (clock wrapped or sample repeated)")
     return data[:, 0] / 1000.0, data[:, 1], data[:, 2]
 
 
